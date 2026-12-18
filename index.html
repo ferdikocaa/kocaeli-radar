@@ -8,7 +8,7 @@
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500;600;700&family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap" rel="stylesheet" />
   <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" crossorigin="" />
-  <link rel="stylesheet" href="./styles.css" />
+  <link rel="stylesheet" href="./styles.css?v=20261218m2" />
 </head>
 <body class="mobile-tab-map">
   <div id="app" class="app-shell">
@@ -99,22 +99,16 @@
     <!-- Radar Mode Switcher + District Quick Pills -->
     <section class="control-bar">
       <div class="mode-tabs" role="tablist" aria-label="Radar Katmanları">
-        <button class="mode-btn active" data-mode="air" type="button">🌫️ Canlı Hava &amp; Sanayi</button>
-        <button class="mode-btn" data-mode="afad" type="button">🛡️ Deprem &amp; Toplanma Alanları</button>
-        <button class="mode-btn" data-mode="quakes" type="button">🌋 Canlı Depremler (AFAD)</button>
-        <button class="mode-btn" data-mode="climate" type="button">🌧️ İklim, Yağış &amp; Rüzgar</button>
+        <button class="mode-btn active" data-mode="air" type="button">🌫️ <span class="hide-xs">Canlı </span>Hava<span class="hide-xs"> &amp; Sanayi</span></button>
+        <button class="mode-btn" data-mode="afad" type="button">🛡️ <span class="hide-xs">Deprem &amp; </span>AFAD<span class="hide-xs"> Alanları</span></button>
+        <button class="mode-btn" data-mode="quakes" type="button">🌋 <span class="hide-xs">Canlı </span>Deprem<span class="hide-xs">ler (AFAD)</span></button>
+        <button class="mode-btn" data-mode="climate" type="button">🌧️ İklim<span class="hide-xs">, Yağış &amp; Rüzgar</span></button>
       </div>
 
       <div class="district-pills" id="districtPills">
         <button class="d-pill active" data-slug="all" type="button">Tüm Kocaeli (12)</button>
       </div>
     </section>
-
-    <!-- Mobile Sticky Switcher (Map vs Scorecard/Recommendations) -->
-    <nav class="mobile-view-switch" id="mobileViewSwitch" aria-label="Mobil Görünüm Geçişi">
-      <button class="mob-tab active" data-mob-tab="map" id="mobTabMap" type="button">🗺️ Harita</button>
-      <button class="mob-tab" data-mob-tab="panel" id="mobTabPanel" type="button">📊 Karne &amp; Öneriler</button>
-    </nav>
 
     <!-- Main Split Workspace: Map (62%) + Context Analytics (38%) -->
     <main class="workspace">
@@ -135,38 +129,57 @@
           </div>
         </div>
 
-        <!-- Map Layer Toggles -->
-        <div class="map-layer-toggles" id="mapLayerToggles">
-          <label class="toggle-chip" title="Kuzey Anadolu Fayı segmentini göster">
-            <input type="checkbox" id="chkShowKaf" checked />
-            <span>KAF</span>
-          </label>
-          <label class="toggle-chip" title="Resmi AFAD toplanma alanlarını göster">
-            <input type="checkbox" id="chkShowAfadMarkers" checked />
-            <span>AFAD</span>
-          </label>
-          <label class="toggle-chip" title="E2SFCA yetersiz erişim / kör nokta hücrelerini göster">
-            <input type="checkbox" id="chkShowBlindSpots" checked />
-            <span>Kör Nokta</span>
-          </label>
-          <label class="toggle-chip" title="MCLP (HiGHS MILP) önerilen yeni alanları göster">
-            <input type="checkbox" id="chkShowMclp" checked />
-            <span>★ MCLP</span>
-          </label>
+        <button id="mobileLayersBtn" class="mobile-layers-btn" type="button" aria-expanded="false">
+          ⚙️ Katman
+        </button>
+
+        <!-- Collapsible Map Layers & Legend (Popover on mobile, inline on desktop) -->
+        <div id="mapLayersPopover" class="map-layers-popover">
+          <div class="map-layer-toggles" id="mapLayerToggles">
+            <label class="toggle-chip" title="Kuzey Anadolu Fayı segmentini göster">
+              <input type="checkbox" id="chkShowKaf" checked />
+              <span>KAF</span>
+            </label>
+            <label class="toggle-chip" title="Resmi AFAD toplanma alanlarını göster">
+              <input type="checkbox" id="chkShowAfadMarkers" checked />
+              <span>AFAD</span>
+            </label>
+            <label class="toggle-chip" title="E2SFCA yetersiz erişim / kör nokta hücrelerini göster">
+              <input type="checkbox" id="chkShowBlindSpots" checked />
+              <span>Kör Nokta</span>
+            </label>
+            <label class="toggle-chip" title="MCLP (HiGHS MILP) önerilen yeni alanları göster">
+              <input type="checkbox" id="chkShowMclp" checked />
+              <span>★ MCLP</span>
+            </label>
+          </div>
+
+          <!-- Dynamic Legend -->
+          <div class="map-legend" id="mapLegend"></div>
         </div>
 
         <button id="fullscreenMapBtn" class="map-fs-btn" type="button" title="Haritayı büyüt/küçült">
           ⛶ Tam Ekran
         </button>
 
-        <!-- Dynamic Legend -->
-        <div class="map-legend" id="mapLegend"></div>
+        <!-- Mobile Floating Context Peek Card -->
+        <div id="mobileMapPeek" class="mobile-map-peek" role="button" tabindex="0" aria-label="Detaylı karneyi aç">
+          <div class="peek-main">
+            <div class="peek-top">
+              <span class="peek-title" id="peekTitle">Kocaeli İli · 12 İlçe</span>
+              <span id="peekBadge"></span>
+            </div>
+            <div class="peek-sub" id="peekSub">Veriler yükleniyor...</div>
+          </div>
+          <span class="peek-cta" id="peekCta">Karne ›</span>
+        </div>
       </section>
 
       <!-- Right: Smart 3-Level Analytics Panel -->
       <aside class="side-panel" id="sidePanel">
         <!-- Context 1: Province-wide Overview -->
         <div id="provinceView" class="panel-view">
+          <div id="mobileKpiGrid" class="mobile-kpi-grid"></div>
           <div class="panel-card highlight-banner" id="provinceInsightBox">
             <div class="insight-title">📊 Bugün Kocaeli'de Bilimsel Gerçeklik (E2SFCA + Canlı API)</div>
             <p class="insight-text" id="provinceInsightText">Veriler analiz ediliyor...</p>
@@ -292,7 +305,26 @@
           </div>
         </div>
       </aside>
+
+      <!-- Mobile Districts Picker Tab -->
+      <section id="mobileDistrictsView" class="mobile-districts-view" aria-label="Kocaeli İlçeleri"></section>
     </main>
+
+    <!-- Native Mobile Bottom Navigation -->
+    <nav class="mobile-bottom-nav" id="mobileBottomNav" aria-label="Mobil Alt Menü">
+      <button class="mob-nav-btn active" data-mob-tab="map" id="mobTabMap" type="button">
+        <span class="mob-nav-ico">🗺️</span><span>Harita</span>
+      </button>
+      <button class="mob-nav-btn" data-mob-tab="panel" id="mobTabPanel" type="button">
+        <span class="mob-nav-ico">📊</span><span id="mobTabPanelLabel">Karne</span>
+      </button>
+      <button class="mob-nav-btn" data-mob-tab="districts" id="mobTabDistricts" type="button">
+        <span class="mob-nav-ico">🏘️</span><span>İlçeler</span>
+      </button>
+      <button class="mob-nav-btn" id="mobTabSources" type="button">
+        <span class="mob-nav-ico">📡</span><span>Kaynak</span>
+      </button>
+    </nav>
   </div>
 
   <!-- Open API & Sources Modal -->
@@ -312,6 +344,6 @@
   <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js" crossorigin=""></script>
   <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.3/dist/chart.umd.min.js" crossorigin=""></script>
   <script>window.STATIC_MODE = true;</script>
-  <script src="./app.js"></script>
+  <script src="./app.js?v=20261218m2"></script>
 </body>
 </html>
