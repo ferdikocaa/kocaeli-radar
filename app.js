@@ -1,35 +1,31 @@
-/* Kocaeli Açık Şehir Radarı — Frontend Uygulaması */
+/* Kocaeli Açık Şehir Radarı — E2SFCA, HiGHS MILP MCLP, Mahalle Özel Modu & Mobil */
 
 const state = {
   bootstrap: null,
   districtsGeo: null,
   mahalleGeoCache: {},
   afadCache: {},
+  pointEnvCache: {},
   mode: "air", // air | afad | quakes | climate
-  selectedDistrict: null, // slug or null
-  selectedMahalle: null,  // mahalle name or null
+  selectedDistrict: null,
+  selectedMahalle: null,
   darkBasemap: true,
   map: null,
   tileLayer: null,
   districtLayer: null,
   mahalleLayer: null,
+  labelLayer: null,
   afadMarkerLayer: null,
+  blindSpotLayer: null,
+  mclpLayer: null,
   quakeLayer: null,
   kafLayer: null,
-  labelLayer: null,
   charts: {},
   mahalleTableRows: [],
 };
 
-const fmtInt = (n) => {
-  const num = Number(n || 0);
-  return Math.round(num).toLocaleString("tr-TR");
-};
-
-const fmtDec = (n, d = 1) => {
-  const num = Number(n || 0);
-  return num.toLocaleString("tr-TR", { minimumFractionDigits: d, maximumFractionDigits: d });
-};
+const fmtInt = (n) => Math.round(Number(n || 0)).toLocaleString("tr-TR");
+const fmtDec = (n, d = 1) => Number(n || 0).toLocaleString("tr-TR", { minimumFractionDigits: d, maximumFractionDigits: d });
 
 function pm25Color(val) {
   if (val <= 15) return "#10b981";
@@ -48,7 +44,7 @@ function readinessColor(score) {
 
 function mahalleColor(durum) {
   if (durum === "Yeterli") return "#10b981";
-  if (durum === "Kısıtlı") return "#f59e0b";
+  if (String(durum).includes("Kısıtlı")) return "#f59e0b";
   if (durum === "Kritik Açık") return "#ef4444";
   return "#7f1d1d";
 }
@@ -67,6 +63,13 @@ function depthColor(depthKm) {
   return "#38bdf8";
 }
 
+function statusChipHtml(durum) {
+  if (durum === "Yeterli") return `<span class="status-chip st-ok">Yeterli</span>`;
+  if (String(durum).includes("Kısıtlı")) return `<span class="status-chip st-warn">${durum}</span>`;
+  if (durum === "Kritik Açık") return `<span class="status-chip st-crit">Kritik Açık</span>`;
+  return `<span class="status-chip st-none">Alan Yok</span>`;
+}
+
 function aqiCategory(aqi) {
   if (aqi <= 20) return ["İyi", "#10b981"];
   if (aqi <= 40) return ["Orta", "#84cc16"];
@@ -79,6 +82,16 @@ function aqiCategory(aqi) {
 function windCompass(deg) {
   const dirs = ["K", "KD", "D", "GD", "G", "GB", "B", "KB"];
   return dirs[Math.floor((Number(deg || 0) + 22.5) / 45) % 8];
+}
+
+function districtBySlug(slug) {
+  return state.bootstrap?.districts.find((d) => d.slug === slug) || null;
+}
+
+async function fetchJson(url, opts = {}) {
+  const res = await fetch(url, opts);
+  if (!res.ok) throw new Error(`HTTP ${res.status}: ${url}`);
+  return res.json();
 }
 
 async function fetchDistrictMahalle(slug) {
@@ -106,6 +119,59 @@ async function fetchAfadAreas(slug) {
   return state.afadCache[slug];
 }
 
+async function fetchPointLiveEnv(lat, lon) {
+  const key = `${lat.toFixed(3)},${lon.toFixed(3)}`;
+  if (state.pointEnvCache[key]) return state.pointEnvCache[key];
+
+  if (!window.STATIC_MODE) {
+    const data = await fetchJson(`/api/live/point?lat=${lat.toFixed(4)}&lon=${lon.toFixed(4)}`);
+    state.pointEnvCache[key] = data;
+    return data;
+  }
+
+  const airUrl = `https://air-quality-api.open-meteo.com/v1/air-quality?latitude=${lat.toFixed(4)}&longitude=${lon.toFixed(4)}&current=pm10,pm2_5,nitrogen_dioxide,sulphur_dioxide,european_aqi&hourly=pm2_5,nitrogen_dioxide&past_days=3&forecast_days=1&timezone=Europe%2FIstanbul`;
+  const wthUrl = `https://api.open-meteo.com/v1/forecast?latitude=${lat.toFixed(4)}&longitude=${lon.toFixed(4)}&current=temperature_2m,relative_humidity_2m,wind_speed_10m,wind_direction_10m&daily=precipitation_sum&past_days=14&forecast_days=3&timezone=Europe%2FIstanbul`;
+  const [ra, rw] = await Promise.all([fetchJson(airUrl), fetchJson(wthUrl)]);
+  const curA = ra.current || {};
+  const hrA = ra.hourly || {};
+  const curW = rw.current || {};
+  const dayW = rw.daily || {};
+  const pm25 = Math.round(Number(curA.pm2_5 || 0) * 10) / 10;
+  const aqi = Math.round(Number(curA.european_aqi || 0));
+  const [cat, col] = aqiCategory(aqi);
+  const pastRain = (dayW.precipitation_sum || []).slice(0, 14).map((x) => Number(x || 0));
+
+  const payload = {
+    lat,
+    lon,
+    hava: {
+      pm2_5: pm25,
+      pm10: Math.round(Number(curA.pm10 || 0) * 10) / 10,
+      no2: Math.round(Number(curA.nitrogen_dioxide || 0) * 10) / 10,
+      so2: Math.round(Number(curA.sulphur_dioxide || 0) * 10) / 10,
+      aqi,
+      aqi_kategori: cat,
+      aqi_renk: col,
+      who_pm25_kati: Math.round((pm25 / 15) * 100) / 100,
+      sigara_esdegeri: Math.round((pm25 / 22) * 100) / 100,
+      saatlik_72s: {
+        time: (hrA.time || []).slice(-72),
+        pm2_5: (hrA.pm2_5 || []).slice(-72).map((x) => Math.round(Number(x || 0) * 10) / 10),
+        no2: (hrA.nitrogen_dioxide || []).slice(-72).map((x) => Math.round(Number(x || 0) * 10) / 10),
+      },
+    },
+    iklim: {
+      sicaklik_c: Math.round(Number(curW.temperature_2m || 0) * 10) / 10,
+      nem_yuzde: Math.round(Number(curW.relative_humidity_2m || 0)),
+      ruzgar_kmh: Math.round(Number(curW.wind_speed_10m || 0) * 10) / 10,
+      ruzgar_yon_pusula: windCompass(curW.wind_direction_10m || 0),
+      yagis_14g_mm: Math.round(pastRain.reduce((s, v) => s + v, 0) * 10) / 10,
+    },
+  };
+  state.pointEnvCache[key] = payload;
+  return payload;
+}
+
 async function loadBootstrapStatic() {
   const [districtsGeo, mahalleIndex, sourcesMeta, eqBundle] = await Promise.all([
     fetchJson("./data/kocaeli_districts.geojson"),
@@ -121,10 +187,7 @@ async function loadBootstrapStatic() {
   const airUrl = `https://air-quality-api.open-meteo.com/v1/air-quality?latitude=${lats}&longitude=${lons}&current=pm10,pm2_5,nitrogen_dioxide,sulphur_dioxide,ozone,european_aqi&hourly=pm2_5,pm10,nitrogen_dioxide,sulphur_dioxide,european_aqi&past_days=3&forecast_days=1&timezone=Europe%2FIstanbul`;
   const wthUrl = `https://api.open-meteo.com/v1/forecast?latitude=${lats}&longitude=${lons}&current=temperature_2m,relative_humidity_2m,wind_speed_10m,wind_direction_10m,precipitation&daily=precipitation_sum,temperature_2m_max,temperature_2m_min&past_days=14&forecast_days=3&timezone=Europe%2FIstanbul`;
 
-  let airArr = null;
-  let wthArr = null;
-  let airStatus = "unavailable";
-  let weatherStatus = "unavailable";
+  let airArr = null, wthArr = null, airStatus = "unavailable", weatherStatus = "unavailable";
   try {
     const [aRes, wRes] = await Promise.all([fetchJson(airUrl), fetchJson(wthUrl)]);
     airArr = Array.isArray(aRes) ? aRes : [aRes];
@@ -137,16 +200,14 @@ async function loadBootstrapStatic() {
 
   let totPop = 0, totAreas = 0, totM2 = 0, totElk = 0, totSu = 0, totWc = 0, totLev = 0;
   const mergedDistricts = districtsBase.map((d, idx) => {
-    const aItem = airArr?.[idx] || {};
-    const curA = aItem.current || {};
-    const hrA = aItem.hourly || {};
+    const curA = airArr?.[idx]?.current || {};
+    const hrA = airArr?.[idx]?.hourly || {};
     const pm25 = Math.round(Number(curA.pm2_5 || 0) * 10) / 10;
     const aqi = Math.round(Number(curA.european_aqi || 0));
     const [cat, catCol] = aqiCategory(aqi);
 
-    const wItem = wthArr?.[idx] || {};
-    const curW = wItem.current || {};
-    const dayW = wItem.daily || {};
+    const curW = wthArr?.[idx]?.current || {};
+    const dayW = wthArr?.[idx]?.daily || {};
     const pastRain = (dayW.precipitation_sum || []).slice(0, 14).map((x) => Math.round(Number(x || 0) * 10) / 10);
     const rain14 = Math.round(pastRain.reduce((s, v) => s + v, 0) * 10) / 10;
     const wDeg = Number(curW.wind_direction_10m || 0);
@@ -189,10 +250,7 @@ async function loadBootstrapStatic() {
         ruzgar_yon_pusula: windCompass(wDeg),
         anlik_yagis_mm: Math.round(Number(curW.precipitation || 0) * 10) / 10,
         yagis_14g_mm: rain14,
-        gunluk_14g: {
-          time: (dayW.time || []).slice(0, 14),
-          rain_mm: pastRain,
-        },
+        gunluk_14g: { time: (dayW.time || []).slice(0, 14), rain_mm: pastRain },
       },
     };
   });
@@ -206,11 +264,7 @@ async function loadBootstrapStatic() {
 
   const bootstrap = {
     updated_at: nowStr,
-    live_status: {
-      air: airStatus,
-      weather: weatherStatus,
-      earthquakes: eqBundle.events?.length ? "live" : "cached",
-    },
+    live_status: { air: airStatus, weather: weatherStatus, earthquakes: eqBundle.events?.length ? "live" : "cached" },
     province_kpis: {
       toplam_nufus_2025: totPop,
       ilce_sayisi: mergedDistricts.length,
@@ -232,15 +286,13 @@ async function loadBootstrapStatic() {
         sigara: worstAir.hava.sigara_esdegeri,
         aqi: worstAir.hava.aqi,
       },
-      en_temiz_ilce: {
-        slug: bestAir.slug,
-        name: bestAir.name,
-        pm2_5: bestAir.hava.pm2_5,
-        aqi: bestAir.hava.aqi,
-      },
+      en_temiz_ilce: { slug: bestAir.slug, name: bestAir.name, pm2_5: bestAir.hava.pm2_5, aqi: bestAir.hava.aqi },
       ort_yagis_14g_mm: avgRain14,
+      yeterli_mahalle_sayisi: mahalleIndex.filter((m) => m.yeterlilik_durumu === "Yeterli").length,
+      kisitli_mahalle_sayisi: mahalleIndex.filter((m) => String(m.yeterlilik_durumu).includes("Kısıtlı")).length,
       kritik_mahalle_sayisi: mahalleIndex.filter((m) => m.yeterlilik_durumu === "Alan Yok" || m.yeterlilik_durumu === "Kritik Açık").length,
       alan_yok_mahalle_sayisi: mahalleIndex.filter((m) => m.yeterlilik_durumu === "Alan Yok").length,
+      toplam_kor_nokta_nufus: mahalleIndex.reduce((s, m) => s + Number(m.kor_nokta_nufus || 0), 0),
     },
     districts: mergedDistricts,
     earthquakes: eqBundle,
@@ -252,35 +304,14 @@ async function loadBootstrapStatic() {
   return [bootstrap, districtsGeo];
 }
 
-function statusChipHtml(durum) {
-  if (durum === "Yeterli") return `<span class="status-chip st-ok">Yeterli</span>`;
-  if (durum === "Kısıtlı") return `<span class="status-chip st-warn">Kısıtlı</span>`;
-  if (durum === "Kritik Açık") return `<span class="status-chip st-crit">Kritik Açık</span>`;
-  return `<span class="status-chip st-none">Alan Yok</span>`;
-}
-
-function districtBySlug(slug) {
-  return state.bootstrap?.districts.find((d) => d.slug === slug) || null;
-}
-
-async function fetchJson(url, opts = {}) {
-  const res = await fetch(url, opts);
-  if (!res.ok) throw new Error(`HTTP ${res.status}: ${url}`);
-  return res.json();
-}
-
 function initMap() {
-  state.map = L.map("map", {
-    center: [40.82, 29.85],
-    zoom: 10,
-    zoomControl: true,
-    preferCanvas: true,
-  });
-
+  state.map = L.map("map", { center: [40.82, 29.85], zoom: 10, zoomControl: true, preferCanvas: true });
   setBasemap(true);
   state.kafLayer = L.layerGroup().addTo(state.map);
   state.districtLayer = L.layerGroup().addTo(state.map);
   state.mahalleLayer = L.layerGroup().addTo(state.map);
+  state.blindSpotLayer = L.layerGroup().addTo(state.map);
+  state.mclpLayer = L.layerGroup().addTo(state.map);
   state.labelLayer = L.layerGroup().addTo(state.map);
   state.afadMarkerLayer = L.layerGroup().addTo(state.map);
   state.quakeLayer = L.layerGroup().addTo(state.map);
@@ -288,15 +319,26 @@ function initMap() {
 
 function setBasemap(dark) {
   state.darkBasemap = dark;
-  const mapEl = document.getElementById("map");
-  mapEl.classList.toggle("map-dark-tiles", dark);
+  document.getElementById("map").classList.toggle("map-dark-tiles", dark);
   if (!state.tileLayer) {
     state.tileLayer = L.tileLayer("https://tile.openstreetmap.org/{z}/{x}/{y}.png", {
       attribution: "&copy; OpenStreetMap katılımcıları",
       maxZoom: 19,
     }).addTo(state.map);
   }
-  document.getElementById("themeToggleBtn").textContent = dark ? "☀️ Açık Altlık" : "🌑 Koyu Altlık";
+  const btn = document.getElementById("themeToggleBtn");
+  btn.innerHTML = dark ? `☀️ <span class="hide-xs">Açık Altlık</span>` : `🌑 <span class="hide-xs">Koyu Altlık</span>`;
+}
+
+function setMobileTab(tab) {
+  const isMap = tab === "map";
+  document.body.classList.toggle("mobile-tab-map", isMap);
+  document.body.classList.toggle("mobile-tab-panel", !isMap);
+  document.getElementById("mobTabMap")?.classList.toggle("active", isMap);
+  document.getElementById("mobTabPanel")?.classList.toggle("active", !isMap);
+  if (isMap && state.map) {
+    setTimeout(() => state.map.invalidateSize(), 120);
+  }
 }
 
 function renderTopKPIs() {
@@ -306,31 +348,27 @@ function renderTopKPIs() {
   const dirty = k.en_kirli_ilce;
   const clean = k.en_temiz_ilce;
 
-  // KPI 1: Air
   document.getElementById("kpiAirVal").textContent = `${dirty.name}: ${fmtDec(dirty.pm2_5)} µg/m³`;
   document.getElementById("kpiAirSub").innerHTML =
     `DSÖ sınırının <b>${fmtDec(dirty.who_kati, 2)}×</b> katı (≈${fmtDec(dirty.sigara, 2)} sigara/gün) · En temiz: <b>${clean.name}</b> (${fmtDec(clean.pm2_5)})`;
 
-  // KPI 2: AFAD
   document.getElementById("kpiAfadVal").textContent = `${fmtInt(k.afad_alan_sayisi)} Alan · ${fmtDec(k.afad_toplam_m2 / 1e6, 2)}M m²`;
   document.getElementById("kpiAfadSub").innerHTML =
-    `Elk <b>%${k.elektrik_oran_yuzde}</b> · Su <b>%${k.su_oran_yuzde}</b> · WC <b>%${k.wc_oran_yuzde}</b> · <b>${fmtInt(k.kritik_mahalle_sayisi)}/${k.mahalle_sayisi}</b> mahalle kritik/alansız`;
+    `<b>${k.yeterli_mahalle_sayisi}/${k.mahalle_sayisi}</b> mahalle tam yeterli · <b>${fmtInt(k.kritik_mahalle_sayisi)}</b> kritik/alansız · Kör nokta: <b>${fmtInt(k.toplam_kor_nokta_nufus)}</b>`;
 
-  // KPI 3: Earthquakes
   const maxEv = q.max_event;
   document.getElementById("kpiQuakeVal").textContent = `${q.count_90d} Deprem (90g)`;
   if (maxEv) {
     document.getElementById("kpiQuakeSub").innerHTML =
-      `Son 7 günde <b>${q.count_7d}</b> · En büyük: <span class="kpi-link" id="jumpMaxQuakeBtn">M${fmtDec(maxEv.magnitude)} — ${maxEv.location}</span>`;
+      `Son 7g: <b>${q.count_7d}</b> · En büyük: <span class="kpi-link" id="jumpMaxQuakeBtn">M${fmtDec(maxEv.magnitude)} — ${maxEv.location}</span>`;
     document.getElementById("jumpMaxQuakeBtn")?.addEventListener("click", () => jumpToQuake(maxEv));
   } else {
     document.getElementById("kpiQuakeSub").textContent = "Son 90 günde Kocaeli çevresinde M≥0.5 olay bulunmadı.";
   }
 
-  // KPI 4: Population & Climate
   document.getElementById("kpiPopVal").textContent = `${fmtInt(k.toplam_nufus_2025)} Kişi`;
   document.getElementById("kpiPopSub").innerHTML =
-    `<b>12</b> ilçe · <b>${k.mahalle_sayisi}</b> kesin mahalle · 14g ort. yağış <b>${fmtDec(k.ort_yagis_14g_mm)} mm</b>`;
+    `<b>12</b> ilçe · <b>${k.mahalle_sayisi}</b> kesin mahalle · 14g yağış <b>${fmtDec(k.ort_yagis_14g_mm)} mm</b>`;
 
   const stText = b.live_status.air === "live" && b.live_status.earthquakes === "live" ? "CANLI" : "ÖNBELLEK";
   document.getElementById("liveTimeText").textContent = `${stText} · ${b.updated_at.slice(11, 16)}`;
@@ -341,9 +379,8 @@ function renderDistrictPills() {
   const districts = state.bootstrap.districts;
   wrap.innerHTML = `<button class="d-pill ${state.selectedDistrict === null ? "active" : ""}" data-slug="all" type="button">Tüm Kocaeli (12)</button>`;
   for (const d of districts) {
-    const active = state.selectedDistrict === d.slug ? "active" : "";
     const btn = document.createElement("button");
-    btn.className = `d-pill ${active}`;
+    btn.className = `d-pill ${state.selectedDistrict === d.slug ? "active" : ""}`;
     btn.dataset.slug = d.slug;
     btn.type = "button";
     btn.textContent = d.name;
@@ -362,46 +399,44 @@ function renderLegend() {
   const el = document.getElementById("mapLegend");
   if (state.selectedDistrict) {
     el.innerHTML = `
-      <b>Mahalle Toplanma Yeterliliği:</b>
-      <span class="legend-item"><i class="legend-swatch" style="background:#10b981"></i>Yeterli (≥2.5 m²/kişi)</span>
-      <span class="legend-item"><i class="legend-swatch" style="background:#f59e0b"></i>Kısıtlı (1.5–2.5 m²)</span>
-      <span class="legend-item"><i class="legend-swatch" style="background:#ef4444"></i>Kritik Açık (&lt;1.5 m²)</span>
-      <span class="legend-item"><i class="legend-swatch" style="background:#7f1d1d"></i>Alan Yok (0 m²)</span>
+      <b>E2SFCA + Altyapı:</b>
+      <span class="legend-item"><i class="legend-swatch" style="background:#10b981"></i>Yeterli</span>
+      <span class="legend-item"><i class="legend-swatch" style="background:#f59e0b"></i>Altyapı/Erişim Kısıtlı</span>
+      <span class="legend-item"><i class="legend-swatch" style="background:#ef4444"></i>Kritik Açık</span>
+      <span class="legend-item"><i class="legend-swatch" style="background:#7f1d1d"></i>Alan Yok</span>
+      ${state.selectedMahalle ? `<span class="legend-item"><i class="legend-swatch" style="background:#8b5cf6"></i>★ MCLP Önerisi</span>` : ""}
     `;
     return;
   }
   if (state.mode === "air") {
     el.innerHTML = `
       <b>PM2.5 (µg/m³):</b>
-      <span class="legend-item"><i class="legend-swatch" style="background:#10b981"></i>≤15 (DSÖ)</span>
+      <span class="legend-item"><i class="legend-swatch" style="background:#10b981"></i>≤15</span>
       <span class="legend-item"><i class="legend-swatch" style="background:#84cc16"></i>15–25</span>
       <span class="legend-item"><i class="legend-swatch" style="background:#f59e0b"></i>25–40</span>
-      <span class="legend-item"><i class="legend-swatch" style="background:#f97316"></i>40–60</span>
-      <span class="legend-item"><i class="legend-swatch" style="background:#ef4444"></i>&gt;60 Yüksek</span>
+      <span class="legend-item"><i class="legend-swatch" style="background:#ef4444"></i>&gt;40 Yüksek</span>
     `;
   } else if (state.mode === "afad") {
     el.innerHTML = `
-      <b>AFAD Altyapı Hazırlığı (%):</b>
+      <b>AFAD Altyapı (%):</b>
       <span class="legend-item"><i class="legend-swatch" style="background:#10b981"></i>≥%85</span>
       <span class="legend-item"><i class="legend-swatch" style="background:#84cc16"></i>%60–85</span>
       <span class="legend-item"><i class="legend-swatch" style="background:#f59e0b"></i>%35–60</span>
-      <span class="legend-item"><i class="legend-swatch" style="background:#ef4444"></i>&lt;%35 Kritik</span>
+      <span class="legend-item"><i class="legend-swatch" style="background:#ef4444"></i>&lt;%35</span>
     `;
   } else if (state.mode === "quakes") {
     el.innerHTML = `
-      <b>AFAD Deprem Derinliği:</b>
-      <span class="legend-item"><i class="legend-swatch" style="background:#ef4444"></i>Sığ (≤7 km)</span>
-      <span class="legend-item"><i class="legend-swatch" style="background:#f59e0b"></i>Orta (7–15 km)</span>
-      <span class="legend-item"><i class="legend-swatch" style="background:#38bdf8"></i>Derin (&gt;15 km)</span>
-      <span class="legend-item"><i class="legend-swatch" style="background:#f43f5e"></i>KAF Segmenti</span>
+      <b>Derinlik:</b>
+      <span class="legend-item"><i class="legend-swatch" style="background:#ef4444"></i>≤7 km</span>
+      <span class="legend-item"><i class="legend-swatch" style="background:#f59e0b"></i>7–15 km</span>
+      <span class="legend-item"><i class="legend-swatch" style="background:#38bdf8"></i>&gt;15 km</span>
+      <span class="legend-item"><i class="legend-swatch" style="background:#f43f5e"></i>KAF</span>
     `;
   } else {
     el.innerHTML = `
-      <b>14 Günlük Toplam Yağış:</b>
+      <b>14g Yağış:</b>
       <span class="legend-item"><i class="legend-swatch" style="background:#94a3b8"></i>&lt;30 mm</span>
-      <span class="legend-item"><i class="legend-swatch" style="background:#7dd3fc"></i>30–50 mm</span>
-      <span class="legend-item"><i class="legend-swatch" style="background:#38bdf8"></i>50–70 mm</span>
-      <span class="legend-item"><i class="legend-swatch" style="background:#0ea5e9"></i>70–90 mm</span>
+      <span class="legend-item"><i class="legend-swatch" style="background:#38bdf8"></i>50–70</span>
       <span class="legend-item"><i class="legend-swatch" style="background:#0284c7"></i>&gt;90 mm</span>
     `;
   }
@@ -411,77 +446,61 @@ function renderMapLayers() {
   state.kafLayer.clearLayers();
   state.districtLayer.clearLayers();
   state.mahalleLayer.clearLayers();
+  state.blindSpotLayer.clearLayers();
+  state.mclpLayer.clearLayers();
   state.labelLayer.clearLayers();
   state.afadMarkerLayer.clearLayers();
   state.quakeLayer.clearLayers();
 
   const showKaf = document.getElementById("chkShowKaf").checked;
   const showAfad = document.getElementById("chkShowAfadMarkers").checked;
+  const showBlind = document.getElementById("chkShowBlindSpots").checked;
+  const showMclp = document.getElementById("chkShowMclp").checked;
 
-  // 1. KAF Fault Line
   if (showKaf && (state.mode === "afad" || state.mode === "quakes" || state.selectedDistrict)) {
     L.geoJSON(state.bootstrap.kaf_fault, {
-      style: {
-        color: "#f43f5e",
-        weight: 3,
-        dashArray: "8, 6",
-        opacity: 0.85,
-      },
-      onEachFeature: (f, layer) => {
-        layer.bindTooltip(`${f.properties.name}<br><small>${f.properties.etiket}</small>`);
-      },
+      style: { color: "#f43f5e", weight: 3, dashArray: "8, 6", opacity: 0.85 },
+      onEachFeature: (f, layer) => layer.bindTooltip(`${f.properties.name}<br><small>${f.properties.etiket}</small>`),
     }).addTo(state.kafLayer);
   }
 
-  // 2. Province View vs District Drill-Down
+  const backProvBtn = document.getElementById("backToProvinceBtn");
+  const backDistBtn = document.getElementById("backToDistrictBtn");
+  const locChip = document.getElementById("activeLocationChip");
+
   if (!state.selectedDistrict) {
-    document.getElementById("backToProvinceBtn").classList.add("hidden");
-    document.getElementById("activeLocationChip").textContent = "📍 Kocaeli İli · 12 İlçe (Tıklayarak Mahalleye İnin)";
+    backProvBtn.classList.add("hidden");
+    backDistBtn.classList.add("hidden");
+    locChip.textContent = "📍 Kocaeli İli · 12 İlçe";
 
     const geoLayer = L.geoJSON(state.districtsGeo, {
       style: (feat) => {
-        const slug = feat.properties.slug;
-        const d = districtBySlug(slug);
-        let fill = "#38bdf8";
-        let fillOpacity = 0.52;
+        const d = districtBySlug(feat.properties.slug);
+        let fill = "#38bdf8", fillOpacity = 0.52;
         if (state.mode === "air") fill = pm25Color(d?.hava?.pm2_5 || 0);
         else if (state.mode === "afad") fill = readinessColor(d?.altyapi_hazirlik_skoru || 0);
         else if (state.mode === "climate") fill = rainColor(d?.iklim?.yagis_14g_mm || 0);
-        else if (state.mode === "quakes") {
-          fill = "#1e293b";
-          fillOpacity = 0.32;
-        }
-        return {
-          color: "#0f172a",
-          weight: 1.6,
-          fillColor: fill,
-          fillOpacity,
-        };
+        else if (state.mode === "quakes") { fill = "#1e293b"; fillOpacity = 0.32; }
+        return { color: "#0f172a", weight: 1.6, fillColor: fill, fillOpacity };
       },
       onEachFeature: (feat, layer) => {
-        const slug = feat.properties.slug;
-        const d = districtBySlug(slug);
-        const pm25 = fmtDec(d?.hava?.pm2_5 || 0);
-        const rain14 = fmtDec(d?.iklim?.yagis_14g_mm || 0);
+        const d = districtBySlug(feat.properties.slug);
         layer.bindTooltip(
           `<div style="font-family:sans-serif;min-width:190px">
-            <b>${d.name}</b> (${d.mahalle_sayisi} mahalle)<br>
-            Nüfus (2025): <b>${fmtInt(d.nufus_2025)}</b><br>
-            PM2.5: <b>${pm25} µg/m³</b> (AQI ${d?.hava?.aqi || 0})<br>
-            AFAD: <b>${d.afad_alan_sayisi}</b> alan · Altyapı <b>%${d.altyapi_hazirlik_skoru}</b><br>
-            14g Yağış: <b>${rain14} mm</b> · Rüzgar ${d?.iklim?.ruzgar_kmh} km/s ${d?.iklim?.ruzgar_yon_pusula}
+            <b>${d.name}</b> (${d.mahalle_sayisi} mah · ${d.yeterli_mahalle_sayisi} yeterli)<br>
+            Nüfus: <b>${fmtInt(d.nufus_2025)}</b> · PM2.5: <b>${fmtDec(d?.hava?.pm2_5 || 0)} µg/m³</b><br>
+            E2SFCA Ort: <b>${fmtDec(d.e2sfca_ort_m2 || 0, 2)} m²/k</b> · Altyapı <b>%${d.altyapi_hazirlik_skoru}</b>
           </div>`,
           { sticky: true }
         );
         layer.on({
           mouseover: (e) => e.target.setStyle({ weight: 2.8, color: "#38bdf8" }),
           mouseout: (e) => geoLayer.resetStyle(e.target),
-          click: () => selectDistrict(slug, null),
+          click: () => selectDistrict(d.slug, null),
         });
       },
     }).addTo(state.districtLayer);
 
-    // District badge labels
     for (const d of state.bootstrap.districts) {
       let badgeVal = `${fmtDec(d.hava?.pm2_5 || 0)} µg/m³`;
       if (state.mode === "afad") badgeVal = `%${d.altyapi_hazirlik_skoru} alt.`;
@@ -499,17 +518,19 @@ function renderMapLayers() {
       }).addTo(state.labelLayer);
     }
 
-    if (state.mode === "afad" && showAfad) {
-      renderAfadMarkers("all");
-    }
+    if (state.mode === "afad" && showAfad) renderAfadMarkers("all");
   } else {
     const d = districtBySlug(state.selectedDistrict);
-    document.getElementById("backToProvinceBtn").classList.remove("hidden");
-    document.getElementById("activeLocationChip").textContent = state.selectedMahalle
-      ? `📍 ${d.name} › ${state.selectedMahalle}`
-      : `📍 ${d.name} · ${d.mahalle_sayisi} Mahalle (Mahalle seçin)`;
+    backProvBtn.classList.remove("hidden");
+    if (state.selectedMahalle) {
+      backDistBtn.classList.remove("hidden");
+      backDistBtn.textContent = `← ${d.name}`;
+      locChip.textContent = `📍 ${d.name} › ${state.selectedMahalle}`;
+    } else {
+      backDistBtn.classList.add("hidden");
+      locChip.textContent = `📍 ${d.name} · ${d.mahalle_sayisi} Mahalle`;
+    }
 
-    // Faint district context border
     const otherDistricts = {
       type: "FeatureCollection",
       features: state.districtsGeo.features.filter((f) => f.properties.slug !== state.selectedDistrict),
@@ -519,40 +540,40 @@ function renderMapLayers() {
       interactive: false,
     }).addTo(state.districtLayer);
 
-    // Exact mahalle polygons
     const mGj = state.mahalleGeoCache[state.selectedDistrict];
     if (mGj) {
       const mLayer = L.geoJSON(mGj, {
         style: (feat) => {
           const p = feat.properties;
           const isSel = state.selectedMahalle === p.mahalle;
+          const hasMahSel = Boolean(state.selectedMahalle);
           return {
             color: isSel ? "#38bdf8" : "#0f172a",
-            weight: isSel ? 3.2 : 1.25,
+            weight: isSel ? 3.5 : 1.2,
             fillColor: mahalleColor(p.yeterlilik_durumu),
-            fillOpacity: isSel ? 0.68 : 0.44,
+            fillOpacity: isSel ? 0.52 : hasMahSel ? 0.14 : 0.46,
           };
         },
         onEachFeature: (feat, layer) => {
           const p = feat.properties;
           layer.bindTooltip(
-            `<div style="font-family:sans-serif;min-width:190px">
+            `<div style="font-family:sans-serif;min-width:195px">
               <b>${p.mahalle}</b> (${p.ilce})<br>
               2025 Nüfus: <b>${fmtInt(p.nufus_2025)}</b><br>
-              AFAD Alanı: <b>${p.afad_alan_sayisi}</b> adet (${fmtInt(p.afad_toplam_m2)} m²)<br>
-              Kişi Başı: <b>${fmtDec(p.kisi_basi_m2, 2)} m²</b> (${p.yeterlilik_durumu})
+              E2SFCA: <b>${fmtDec(p.e2sfca_m2_kisi, 2)} m²/k</b> (Ham: ${fmtDec(p.kisi_basi_m2, 2)})<br>
+              15 Dk Erişim: <b>%${p.erisim_kapsama_yuzde}</b> (Kırılgan %${p.kirilgan_kapsama_yuzde})<br>
+              Karar: <b>${p.yeterlilik_durumu}</b>
             </div>`,
             { sticky: true }
           );
           layer.on({
-            mouseover: (e) => e.target.setStyle({ weight: 2.6, color: "#7dd3fc" }),
+            mouseover: (e) => e.target.setStyle({ weight: 2.8, color: "#7dd3fc" }),
             mouseout: (e) => mLayer.resetStyle(e.target),
             click: () => selectMahalle(p.mahalle, true),
           });
         },
       }).addTo(state.mahalleLayer);
 
-      // Show crisp labels on larger / urban mahalleler (avoid clutter when 100 rural villages)
       const sortedFeatures = [...mGj.features].sort((a, b) => b.properties.nufus_2025 - a.properties.nufus_2025);
       for (const feat of sortedFeatures.slice(0, 18)) {
         const p = feat.properties;
@@ -566,35 +587,82 @@ function renderMapLayers() {
           }),
         }).addTo(state.labelLayer);
       }
+
+      // Dedicated Mahalle overlays: Blind Spots + HiGHS MILP MCLP Recommendations
+      if (state.selectedMahalle) {
+        const selProps = mGj.features.find((f) => f.properties.mahalle === state.selectedMahalle)?.properties;
+        if (selProps) {
+          if (showBlind && Array.isArray(selProps.kor_nokta_noktalari)) {
+            for (const [blat, blon, bpop, bscore] of selProps.kor_nokta_noktalari) {
+              L.circleMarker([blat, blon], {
+                radius: 6.5,
+                color: "#7f1d1d",
+                weight: 1.2,
+                fillColor: "#ef4444",
+                fillOpacity: 0.72,
+              })
+                .bindTooltip(`Kör Nokta Hücresi (~${fmtInt(bpop)} kişi · E2SFCA: ${fmtDec(bscore, 2)} m²/k)`)
+                .addTo(state.blindSpotLayer);
+            }
+          }
+          if (showMclp && Array.isArray(selProps.mclp_onerileri)) {
+            for (const rec of selProps.mclp_onerileri) {
+              L.circle([rec.lat, rec.lon], {
+                radius: rec.etki_capi_m,
+                color: "#8b5cf6",
+                weight: 2,
+                dashArray: "6, 5",
+                fillColor: "#8b5cf6",
+                fillOpacity: 0.1,
+              }).addTo(state.mclpLayer);
+
+              L.marker([rec.lat, rec.lon], {
+                icon: L.divIcon({
+                  className: "",
+                  iconSize: [30, 30],
+                  iconAnchor: [15, 15],
+                  html: `<div style="width:30px;height:30px;border-radius:50%;background:#7c3aed;border:2px solid #fff;color:#fff;display:grid;place-items:center;font-weight:800;font-size:13px;box-shadow:0 0 12px rgba(139,92,246,0.9);">★</div>`,
+                }),
+              })
+                .bindPopup(
+                  `<div style="font-family:sans-serif;min-width:230px">
+                    <h4 style="margin:0 0 5px 0;color:#c4b5fd">★ MCLP Öneri #${rec.sira} — ${rec.mahalle}</h4>
+                    <b>Kurtarılan Nüfus:</b> ~${fmtInt(rec.kurtarilan_nufus)} kişi (842 m çap)<br>
+                    <b>AFAD 1.5 / 2.5 m²:</b> ≥${fmtInt(rec.min_alan_afad_1_5_m2)} / ${fmtInt(rec.hedef_alan_afad_2_5_m2)} m²<br>
+                    <b>Sphere 3.5 m²:</b> ≥${fmtInt(rec.hedef_alan_sphere_3_5_m2)} m²<br>
+                    <small style="color:#cbd5e1">${rec.eylem_onerisi}</small>
+                  </div>`
+                )
+                .bindTooltip(`★ MCLP Öneri #${rec.sira}: +${fmtInt(rec.kurtarilan_nufus)} kişi`)
+                .addTo(state.mclpLayer);
+            }
+          }
+        }
+      }
     }
 
-    if (showAfad) {
-      renderAfadMarkers(state.selectedDistrict);
-    }
+    if (showAfad) renderAfadMarkers(state.selectedDistrict);
   }
 
-  // 3. Live Earthquakes Layer
   if (state.mode === "quakes") {
     for (const ev of state.bootstrap.earthquakes.events) {
       const col = depthColor(ev.depth_km);
-      const rad = Math.max(5, ev.magnitude * 4.2);
-      const m = L.circleMarker([ev.latitude, ev.longitude], {
-        radius: rad,
+      L.circleMarker([ev.latitude, ev.longitude], {
+        radius: Math.max(5, ev.magnitude * 4.2),
         color: "#ffffff",
         weight: 1.2,
         fillColor: col,
         fillOpacity: 0.85,
-      });
-      m.bindPopup(
-        `<div style="font-family:sans-serif;min-width:210px">
-          <h4 style="margin:0 0 5px 0;color:${col}">M ${fmtDec(ev.magnitude)} (${ev.type})</h4>
-          <b>Konum:</b> ${ev.location}<br>
-          <b>Tarih:</b> ${ev.date.replace("T", " ").slice(0, 19)} UTC<br>
-          <b>Derinlik:</b> ${ev.depth_km} km<br>
-          <b>İzmit Merkeze:</b> ${ev.dist_izmit_km} km
-        </div>`
-      );
-      m.addTo(state.quakeLayer);
+      })
+        .bindPopup(
+          `<div style="font-family:sans-serif;min-width:210px">
+            <h4 style="margin:0 0 5px 0;color:${col}">M ${fmtDec(ev.magnitude)} (${ev.type})</h4>
+            <b>Konum:</b> ${ev.location}<br>
+            <b>Tarih:</b> ${ev.date.replace("T", " ").slice(0, 19)} UTC<br>
+            <b>Derinlik:</b> ${ev.depth_km} km · İzmit'e ${ev.dist_izmit_km} km
+          </div>`
+        )
+        .addTo(state.quakeLayer);
     }
   }
 
@@ -608,13 +676,12 @@ function renderAfadMarkers(slug) {
   const isProvinceAll = slug === "all";
   for (const a of areas) {
     if (state.selectedMahalle && a.mahalle !== state.selectedMahalle) {
-      // Dim non-selected mahalle markers slightly
       L.circleMarker([a.lat, a.lon], {
-        radius: 4,
+        radius: 3.5,
         color: "#475569",
         weight: 1,
         fillColor: "#64748b",
-        fillOpacity: 0.35,
+        fillOpacity: 0.3,
       })
         .bindTooltip(`${a.alan_adi} (${a.mahalle})`)
         .addTo(state.afadMarkerLayer);
@@ -630,9 +697,7 @@ function renderAfadMarkers(slug) {
       fillOpacity: isProvinceAll ? 0.72 : 0.9,
     });
     const qualLabel =
-      a.konum_kalitesi === "tam_koordinat"
-        ? "Doğrulanmış Saha Koordinatı"
-        : "Resmi Mahalle Poligon İçi Yerleşim";
+      a.konum_kalitesi === "tam_koordinat" ? "Doğrulanmış Saha Koordinatı" : "Resmi Mahalle Poligon İçi Yerleşim";
     marker.bindPopup(
       `<div style="font-family:sans-serif;min-width:220px">
         <h4 style="margin:0 0 5px 0;color:#6ee7b7">${a.alan_adi}</h4>
@@ -655,19 +720,18 @@ async function selectDistrict(slug, mahalleName = null) {
 
   await fetchDistrictMahalle(slug);
   await fetchAfadAreas(slug);
-
   renderMapLayers();
 
   const d = districtBySlug(slug);
   if (mahalleName) {
     const feat = state.mahalleGeoCache[slug].features.find((f) => f.properties.mahalle === mahalleName);
-    if (feat && feat.properties.bbox) {
+    if (feat?.properties?.bbox) {
       const [sLat, wLon, nLat, eLon] = feat.properties.bbox;
       state.map.fitBounds([[sLat, wLon], [nLat, eLon]], { padding: [45, 45], maxZoom: 15 });
     }
-  } else if (d && d.bbox) {
+  } else if (d?.bbox) {
     const [sLat, wLon, nLat, eLon] = d.bbox;
-    state.map.fitBounds([[sLat, wLon], [nLat, eLon]], { padding: [30, 30] });
+    state.map.fitBounds([[sLat, wLon], [nLat, eLon]], { padding: [26, 26] });
   }
 
   renderSidePanel();
@@ -680,14 +744,32 @@ function selectMahalle(mahalleName, fitMap = true) {
     const feat = state.mahalleGeoCache[state.selectedDistrict].features.find(
       (f) => f.properties.mahalle === mahalleName
     );
-    if (feat && feat.properties.bbox) {
+    if (feat?.properties?.bbox) {
       const [sLat, wLon, nLat, eLon] = feat.properties.bbox;
-      state.map.fitBounds([[sLat, wLon], [nLat, eLon]], { padding: [50, 50], maxZoom: 15 });
+      state.map.fitBounds([[sLat, wLon], [nLat, eLon]], { padding: [48, 48], maxZoom: 15 });
     }
   }
-  renderDetailScorecard();
-  renderDistrictAfadTable();
-  highlightMahalleRow(mahalleName);
+  renderSidePanel();
+  if (window.innerWidth <= 768) {
+    document.getElementById("mobTabPanel").textContent = `📊 ${mahalleName} Karnesi`;
+  }
+}
+
+function resetToDistrict() {
+  if (!state.selectedDistrict) return resetToProvince();
+  state.selectedMahalle = null;
+  const d = districtBySlug(state.selectedDistrict);
+  const inp = document.getElementById("globalSearchInput");
+  if (inp && d) inp.value = `${d.name} (İlçe)`;
+  if (window.innerWidth <= 768) {
+    document.getElementById("mobTabPanel").textContent = "📊 Karne & Öneriler";
+  }
+  renderMapLayers();
+  if (d?.bbox) {
+    const [sLat, wLon, nLat, eLon] = d.bbox;
+    state.map.fitBounds([[sLat, wLon], [nLat, eLon]], { padding: [26, 26] });
+  }
+  renderSidePanel();
 }
 
 function resetToProvince() {
@@ -697,11 +779,13 @@ function resetToProvince() {
   if (inp) inp.value = "";
   document.getElementById("clearSearchBtn")?.classList.add("hidden");
   document.getElementById("searchDropdown")?.classList.add("hidden");
+  if (window.innerWidth <= 768) {
+    document.getElementById("mobTabPanel").textContent = "📊 Karne & Öneriler";
+  }
   renderDistrictPills();
   renderMapLayers();
   if (state.districtsGeo) {
-    const b = L.geoJSON(state.districtsGeo).getBounds();
-    state.map.fitBounds(b, { padding: [18, 18] });
+    state.map.fitBounds(L.geoJSON(state.districtsGeo).getBounds(), { padding: [18, 18] });
   }
   renderSidePanel();
 }
@@ -714,19 +798,27 @@ function jumpToQuake(ev) {
   renderDistrictPills();
   renderMapLayers();
   state.map.setView([ev.latitude, ev.longitude], 12);
+  setMobileTab("map");
 }
 
 function renderSidePanel() {
   const provView = document.getElementById("provinceView");
-  const detView = document.getElementById("detailView");
+  const distView = document.getElementById("districtView");
+  const mahView = document.getElementById("mahalleView");
+
+  provView.classList.add("hidden");
+  distView.classList.add("hidden");
+  mahView.classList.add("hidden");
+
   if (!state.selectedDistrict) {
     provView.classList.remove("hidden");
-    detView.classList.add("hidden");
     renderProvinceChartsAndTables();
+  } else if (!state.selectedMahalle) {
+    distView.classList.remove("hidden");
+    renderDistrictView();
   } else {
-    provView.classList.add("hidden");
-    detView.classList.remove("hidden");
-    renderDistrictDetailView();
+    mahView.classList.remove("hidden");
+    renderMahalleSpecialView();
   }
 }
 
@@ -742,50 +834,31 @@ function renderProvinceChartsAndTables() {
   const k = b.province_kpis;
   const districts = b.districts;
 
-  // Dynamic awareness headline
-  const sortedAfad = [...districts].sort((a, b) => a.altyapi_hazirlik_skoru - b.altyapi_hazirlik_skoru);
+  const sortedAfad = [...districts].sort((a, c) => a.altyapi_hazirlik_skoru - c.altyapi_hazirlik_skoru);
   const lowestAfad = sortedAfad[0];
   const highestAfad = sortedAfad[sortedAfad.length - 1];
   document.getElementById("provinceInsightText").innerHTML =
-    `<b>Hava Eşitsizliği:</b> Bugün <b>${k.en_kirli_ilce.name}</b>'da PM2.5 <b>${fmtDec(k.en_kirli_ilce.pm2_5)} µg/m³</b> ` +
-    `(DSÖ sınırının <b>${fmtDec(k.en_kirli_ilce.who_kati, 1)}×</b> katı) iken <b>${k.en_temiz_ilce.name}</b>'da ${fmtDec(k.en_temiz_ilce.pm2_5)} µg/m³. ` +
-    `<br><b>AFAD Altyapı Uçurumu:</b> <b>${highestAfad.name}</b> %${highestAfad.altyapi_hazirlik_skoru} altyapı hazırlığına sahipken ` +
-    `<b>${lowestAfad.name}</b> yalnızca <b>%${lowestAfad.altyapi_hazirlik_skoru}</b> (${lowestAfad.afad_alan_sayisi} alanın ${lowestAfad.elektrik_var}'inde elektrik). ` +
-    `Kocaeli'deki ${k.mahalle_sayisi} mahallenin <b>${k.kritik_mahalle_sayisi}</b>'u 1.5 m²/kişi sınırının altında kalıyor.`;
+    `<b>Hava Eşitsizliği:</b> Bugün <b>${k.en_kirli_ilce.name}</b> PM2.5 <b>${fmtDec(k.en_kirli_ilce.pm2_5)} µg/m³</b> ` +
+    `(DSÖ sınırının <b>${fmtDec(k.en_kirli_ilce.who_kati, 1)}×</b> katı) iken <b>${k.en_temiz_ilce.name}</b> ${fmtDec(k.en_temiz_ilce.pm2_5)} µg/m³. ` +
+    `<br><b>E2SFCA Gerçek Yeterlilik:</b> 472 mahallenin yalnızca <b>${k.yeterli_mahalle_sayisi}</b> tanesi hem alan hem 15 dk yürüme hem altyapıda tam yeterli; ` +
+    `<b>${lowestAfad.name}</b> %${lowestAfad.altyapi_hazirlik_skoru} altyapı hazırlığıyla (vs ${highestAfad.name} %${highestAfad.altyapi_hazirlik_skoru}) acil yatırım bekliyor.`;
 
-  // Chart 1: 12 District Air PM2.5 + WHO line
   const byAir = [...districts].sort((a, c) => (c.hava?.pm2_5 || 0) - (a.hava?.pm2_5 || 0));
   destroyChart("provinceAir");
-  const ctxAir = document.getElementById("chartProvinceAir").getContext("2d");
-  state.charts.provinceAir = new Chart(ctxAir, {
+  state.charts.provinceAir = new Chart(document.getElementById("chartProvinceAir").getContext("2d"), {
     type: "bar",
     data: {
       labels: byAir.map((d) => d.name),
       datasets: [
-        {
-          label: "PM2.5 (µg/m³)",
-          data: byAir.map((d) => d.hava?.pm2_5 || 0),
-          backgroundColor: byAir.map((d) => pm25Color(d.hava?.pm2_5 || 0)),
-          borderRadius: 4,
-        },
-        {
-          label: "DSÖ 24s Sınırı (15)",
-          type: "line",
-          data: byAir.map(() => 15),
-          borderColor: "#38bdf8",
-          borderDash: [5, 5],
-          borderWidth: 1.5,
-          pointRadius: 0,
-        },
+        { label: "PM2.5 (µg/m³)", data: byAir.map((d) => d.hava?.pm2_5 || 0), backgroundColor: byAir.map((d) => pm25Color(d.hava?.pm2_5 || 0)), borderRadius: 4 },
+        { label: "DSÖ 24s Sınırı (15)", type: "line", data: byAir.map(() => 15), borderColor: "#38bdf8", borderDash: [5, 5], borderWidth: 1.5, pointRadius: 0 },
       ],
     },
     options: {
       indexAxis: "y",
       responsive: true,
       maintainAspectRatio: false,
-      plugins: {
-        legend: { labels: { color: "#cbd5e1", font: { size: 11 } } },
-      },
+      plugins: { legend: { labels: { color: "#cbd5e1", font: { size: 11 } } } },
       scales: {
         x: { grid: { color: "rgba(148,163,184,0.1)" }, ticks: { color: "#94a3b8", font: { size: 10 } } },
         y: { grid: { display: false }, ticks: { autoSkip: false, color: "#e2e8f0", font: { size: 11 } } },
@@ -793,30 +866,16 @@ function renderProvinceChartsAndTables() {
     },
   });
 
-  // Chart 2: AFAD Infrastructure % (Elektrik, Su, WC)
   const byInf = [...districts].sort((a, c) => a.altyapi_hazirlik_skoru - c.altyapi_hazirlik_skoru);
   destroyChart("provinceAfad");
-  const ctxAfad = document.getElementById("chartProvinceAfad").getContext("2d");
-  state.charts.provinceAfad = new Chart(ctxAfad, {
+  state.charts.provinceAfad = new Chart(document.getElementById("chartProvinceAfad").getContext("2d"), {
     type: "bar",
     data: {
       labels: byInf.map((d) => d.name),
       datasets: [
-        {
-          label: "Elektrik %",
-          data: byInf.map((d) => Math.round((d.elektrik_var / Math.max(d.afad_alan_sayisi, 1)) * 100)),
-          backgroundColor: "#f59e0b",
-        },
-        {
-          label: "Su %",
-          data: byInf.map((d) => Math.round((d.su_var / Math.max(d.afad_alan_sayisi, 1)) * 100)),
-          backgroundColor: "#38bdf8",
-        },
-        {
-          label: "WC %",
-          data: byInf.map((d) => Math.round((d.wc_var / Math.max(d.afad_alan_sayisi, 1)) * 100)),
-          backgroundColor: "#10b981",
-        },
+        { label: "Elektrik %", data: byInf.map((d) => Math.min(100, Math.round((d.elektrik_var / Math.max(d.afad_alan_sayisi, 1)) * 100))), backgroundColor: "#f59e0b" },
+        { label: "Su %", data: byInf.map((d) => Math.min(100, Math.round((d.su_var / Math.max(d.afad_alan_sayisi, 1)) * 100))), backgroundColor: "#38bdf8" },
+        { label: "WC %", data: byInf.map((d) => Math.min(100, Math.round((d.wc_var / Math.max(d.afad_alan_sayisi, 1)) * 100))), backgroundColor: "#10b981" },
       ],
     },
     options: {
@@ -831,41 +890,37 @@ function renderProvinceChartsAndTables() {
     },
   });
 
-  // Quake feed
   const qList = document.getElementById("quakeFeedList");
   const qEvents = b.earthquakes.events;
   document.getElementById("quakeFeedCount").textContent = `${qEvents.length} olay`;
-  if (!qEvents.length) {
-    qList.innerHTML = `<div style="color:var(--text-muted);font-size:0.8rem">Son 90 günde olay kaydı bulunamadı.</div>`;
-  } else {
-    qList.innerHTML = qEvents
-      .slice(0, 20)
-      .map((ev, idx) => {
-        const bg = depthColor(ev.depth_km);
-        return `
+  qList.innerHTML = !qEvents.length
+    ? `<div style="color:var(--text-muted);font-size:0.8rem">Son 90 günde olay kaydı bulunamadı.</div>`
+    : qEvents
+        .slice(0, 20)
+        .map((ev, idx) => {
+          const bg = depthColor(ev.depth_km);
+          return `
           <div class="quake-row" data-qidx="${idx}">
             <span class="mag-pill" style="background:${bg}22;color:${bg};border:1px solid ${bg}66">M ${fmtDec(ev.magnitude)}</span>
             <div style="flex:1;min-width:0">
               <div style="font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${ev.location}</div>
-              <div style="font-size:0.71rem;color:var(--text-muted)">${ev.date.replace("T", " ").slice(0, 16)} · Derinlik ${ev.depth_km} km · İzmit'e ${ev.dist_izmit_km} km</div>
+              <div style="font-size:0.71rem;color:var(--text-muted)">${ev.date.replace("T", " ").slice(0, 16)} · ${ev.depth_km} km · İzmit'e ${ev.dist_izmit_km} km</div>
             </div>
           </div>`;
-      })
-      .join("");
-    qList.querySelectorAll(".quake-row").forEach((el) => {
-      el.addEventListener("click", () => jumpToQuake(qEvents[Number(el.dataset.qidx)]));
-    });
-  }
+        })
+        .join("");
+  qList.querySelectorAll(".quake-row").forEach((el) => {
+    el.addEventListener("click", () => jumpToQuake(qEvents[Number(el.dataset.qidx)]));
+  });
 
-  // Top critical high-pop neighborhoods across Kocaeli
   const critMah = b.mahalle_index
-    .filter((m) => m.nufus_2025 >= 5000 && m.kisi_basi_m2 < 1.5)
-    .sort((a, c) => a.kisi_basi_m2 - c.kisi_basi_m2 || c.nufus_2025 - a.nufus_2025)
+    .filter((m) => m.nufus_2025 >= 5000 && m.yeterlilik_durumu !== "Yeterli")
+    .sort((a, c) => Number(a.e2sfca_m2_kisi || 0) - Number(c.e2sfca_m2_kisi || 0) || c.nufus_2025 - a.nufus_2025)
     .slice(0, 25);
 
   document.getElementById("criticalMahalleTableWrap").innerHTML = `
     <table class="data-table">
-      <thead><tr><th>Mahalle</th><th>İlçe</th><th class="num-mono">Nüfus</th><th class="num-mono">m²/Kişi</th><th>Durum</th></tr></thead>
+      <thead><tr><th>Mahalle</th><th>İlçe</th><th class="num-mono">Nüfus</th><th class="num-mono">E2SFCA</th><th>Karar</th></tr></thead>
       <tbody>
         ${critMah
           .map(
@@ -874,87 +929,49 @@ function renderProvinceChartsAndTables() {
             <td><b>${m.mahalle}</b></td>
             <td>${m.ilce}</td>
             <td class="num-mono">${fmtInt(m.nufus_2025)}</td>
-            <td class="num-mono">${fmtDec(m.kisi_basi_m2, 2)}</td>
+            <td class="num-mono">${fmtDec(m.e2sfca_m2_kisi, 2)} m²</td>
             <td>${statusChipHtml(m.yeterlilik_durumu)}</td>
           </tr>`
           )
           .join("")}
       </tbody>
     </table>`;
-
   document.querySelectorAll("#criticalMahalleTableWrap .clickable-row").forEach((row) => {
     row.addEventListener("click", () => selectDistrict(row.dataset.slug, row.dataset.mah));
   });
 }
 
-function renderDistrictDetailView() {
-  renderDetailScorecard();
-  renderDistrictCharts();
-  renderDistrictMahalleTable();
-  renderDistrictAfadTable();
-}
-
-function renderDetailScorecard() {
+function renderDistrictView() {
   const d = districtBySlug(state.selectedDistrict);
-  const mGj = state.mahalleGeoCache[state.selectedDistrict];
-  let mahProps = null;
-  if (state.selectedMahalle && mGj) {
-    mahProps = mGj.features.find((f) => f.properties.mahalle === state.selectedMahalle)?.properties || null;
-  }
+  const elkPct = Math.min(100, Math.round((d.elektrik_var / Math.max(d.afad_alan_sayisi, 1)) * 100));
+  const suPct = Math.min(100, Math.round((d.su_var / Math.max(d.afad_alan_sayisi, 1)) * 100));
+  const wcPct = Math.min(100, Math.round((d.wc_var / Math.max(d.afad_alan_sayisi, 1)) * 100));
+  const levPct = Math.min(100, Math.round((d.levha_var / Math.max(d.afad_alan_sayisi, 1)) * 100));
 
-  const el = document.getElementById("detailScorecard");
-  if (mahProps) {
-    el.innerHTML = `
-      <div class="scorecard-top">
-        <div>
-          <h3 class="scorecard-title">${mahProps.mahalle} Mahallesi</h3>
-          <div class="scorecard-sub">${d.name} İlçesi · ${fmtDec(mahProps.alan_km2, 2)} km² · Yoğunluk: ${fmtInt(mahProps.yogunluk_kisi_km2)} kişi/km²</div>
-        </div>
-        ${statusChipHtml(mahProps.yeterlilik_durumu)}
+  document.getElementById("districtScorecard").innerHTML = `
+    <div class="scorecard-top">
+      <div>
+        <h3 class="scorecard-title">${d.name} İlçesi</h3>
+        <div class="scorecard-sub">${d.mahalle_sayisi} Mahalle (${d.yeterli_mahalle_sayisi} yeterli) · ${fmtDec(d.alan_km2, 1)} km² · Kör nokta: ${fmtInt(d.kor_nokta_nufus)} kişi</div>
       </div>
-      <div class="metric-grid">
-        <div class="metric-mini"><div class="lbl">2025 TÜİK Nüfusu</div><div class="val">${fmtInt(mahProps.nufus_2025)} <small style="font-size:0.7rem;color:var(--text-muted)">(${fmtInt(mahProps.erkek_2025)}E/${fmtInt(mahProps.kadin_2025)}K)</small></div></div>
-        <div class="metric-mini"><div class="lbl">Kişi Başı Toplanma</div><div class="val">${fmtDec(mahProps.kisi_basi_m2, 2)} m²/kişi</div></div>
-        <div class="metric-mini"><div class="lbl">Resmi AFAD Alanı</div><div class="val">${mahProps.afad_alan_sayisi} adet (${fmtInt(mahProps.afad_toplam_m2)} m²)</div></div>
-        <div class="metric-mini"><div class="lbl">1.5 m² Kapasite / Açık</div><div class="val">${fmtInt(mahProps.kapasite_1_5)} / <span style="color:#fca5a5">${fmtInt(mahProps.acik_nufus_1_5)}</span></div></div>
-      </div>
-      <div style="font-size:0.76rem;color:var(--text-muted);display:flex;justify-content:space-between;flex-wrap:wrap;gap:6px">
-        <span>🌫️ İlçe PM2.5: <b>${fmtDec(d.hava.pm2_5)} µg/m³</b> (AQI ${d.hava.aqi})</span>
-        <span>🌡️ ${fmtDec(d.iklim.sicaklik_c)}°C · 💨 ${d.iklim.ruzgar_kmh} km/s ${d.iklim.ruzgar_yon_pusula}</span>
-      </div>`;
-  } else {
-    const elkPct = Math.round((d.elektrik_var / Math.max(d.afad_alan_sayisi, 1)) * 100);
-    const suPct = Math.round((d.su_var / Math.max(d.afad_alan_sayisi, 1)) * 100);
-    const wcPct = Math.round((d.wc_var / Math.max(d.afad_alan_sayisi, 1)) * 100);
-    const levPct = Math.round((d.levha_var / Math.max(d.afad_alan_sayisi, 1)) * 100);
-    el.innerHTML = `
-      <div class="scorecard-top">
-        <div>
-          <h3 class="scorecard-title">${d.name} İlçesi</h3>
-          <div class="scorecard-sub">${d.mahalle_sayisi} Resmi Mahalle · ${fmtDec(d.alan_km2, 1)} km² · ${d.kritik_mahalle_sayisi} mahalle kritik/alansız</div>
-        </div>
-        <span class="mono-badge" style="color:${pm25Color(d.hava.pm2_5)}">PM2.5: ${fmtDec(d.hava.pm2_5)}</span>
-      </div>
-      <div class="metric-grid">
-        <div class="metric-mini"><div class="lbl">2025 TÜİK Nüfus</div><div class="val">${fmtInt(d.nufus_2025)}</div></div>
-        <div class="metric-mini"><div class="lbl">AFAD Resmi Envanter</div><div class="val">${d.afad_alan_sayisi} alan · ${fmtDec(d.afad_kisi_basi_m2, 2)} m²/k</div></div>
-        <div class="metric-mini"><div class="lbl">Canlı Hava Kalitesi</div><div class="val">${fmtDec(d.hava.pm2_5)} µg/m³ <small style="font-size:0.7rem;color:var(--text-muted)">(${d.hava.aqi_kategori})</small></div></div>
-        <div class="metric-mini"><div class="lbl">Hava / 14g Yağış</div><div class="val">${fmtDec(d.iklim.sicaklik_c)}°C · ${fmtDec(d.iklim.yagis_14g_mm)} mm</div></div>
-      </div>
-      <div class="infra-bars">
-        <div class="infra-row"><span>⚡ Elektrik</span><div class="infra-track"><div class="infra-fill" style="width:${elkPct}%;background:#f59e0b"></div></div><span class="num-mono">%${elkPct}</span></div>
-        <div class="infra-row"><span>💧 İçme Suyu</span><div class="infra-track"><div class="infra-fill" style="width:${suPct}%;background:#38bdf8"></div></div><span class="num-mono">%${suPct}</span></div>
-        <div class="infra-row"><span>🚻 Tuvalet</span><div class="infra-track"><div class="infra-fill" style="width:${wcPct}%;background:#10b981"></div></div><span class="num-mono">%${wcPct}</span></div>
-        <div class="infra-row"><span>🪧 Levha</span><div class="infra-track"><div class="infra-fill" style="width:${levPct}%;background:#a855f7"></div></div><span class="num-mono">%${levPct}</span></div>
-      </div>`;
-  }
-}
+      <span class="mono-badge" style="color:${pm25Color(d.hava.pm2_5)}">PM2.5: ${fmtDec(d.hava.pm2_5)}</span>
+    </div>
+    <div class="metric-grid">
+      <div class="metric-mini"><div class="lbl">2025 TÜİK Nüfus</div><div class="val">${fmtInt(d.nufus_2025)}</div></div>
+      <div class="metric-mini"><div class="lbl">E2SFCA / 15 Dk Erişim</div><div class="val">${fmtDec(d.e2sfca_ort_m2, 2)} m² · %${d.erisim_kapsama_yuzde}</div></div>
+      <div class="metric-mini"><div class="lbl">AFAD Resmi Alan</div><div class="val">${d.afad_alan_sayisi} alan · ${fmtDec(d.afad_kisi_basi_m2, 2)} m²/k</div></div>
+      <div class="metric-mini"><div class="lbl">Hava / 14g Yağış</div><div class="val">${fmtDec(d.iklim.sicaklik_c)}°C · ${fmtDec(d.iklim.yagis_14g_mm)} mm</div></div>
+    </div>
+    <div class="infra-bars">
+      <div class="infra-row"><span>⚡ Elektrik</span><div class="infra-track"><div class="infra-fill" style="width:${elkPct}%;background:#f59e0b"></div></div><span class="num-mono">%${elkPct}</span></div>
+      <div class="infra-row"><span>💧 İçme Suyu</span><div class="infra-track"><div class="infra-fill" style="width:${suPct}%;background:#38bdf8"></div></div><span class="num-mono">%${suPct}</span></div>
+      <div class="infra-row"><span>🚻 Tuvalet</span><div class="infra-track"><div class="infra-fill" style="width:${wcPct}%;background:#10b981"></div></div><span class="num-mono">%${wcPct}</span></div>
+      <div class="infra-row"><span>🪧 Levha</span><div class="infra-track"><div class="infra-fill" style="width:${levPct}%;background:#a855f7"></div></div><span class="num-mono">%${levPct}</span></div>
+    </div>`;
 
-function renderDistrictCharts() {
-  const d = districtBySlug(state.selectedDistrict);
+  // 72h Air chart
   const h72 = d.hava?.saatlik_72s || { time: [], pm2_5: [], no2: [] };
   const labels72 = h72.time.map((t) => t.slice(5, 16).replace("T", " "));
-
   destroyChart("districtAir72h");
   state.charts.districtAir72h = new Chart(document.getElementById("chartDistrictAir72h").getContext("2d"), {
     type: "line",
@@ -977,15 +994,13 @@ function renderDistrictCharts() {
     },
   });
 
+  // 14d Rain chart
   const g14 = d.iklim?.gunluk_14g || { time: [], rain_mm: [] };
   document.getElementById("rain14dBadge").textContent = `Toplam ${fmtDec(d.iklim?.yagis_14g_mm || 0)} mm`;
   destroyChart("districtRain14d");
   state.charts.districtRain14d = new Chart(document.getElementById("chartDistrictRain14d").getContext("2d"), {
     type: "bar",
-    data: {
-      labels: g14.time.map((x) => x.slice(5)),
-      datasets: [{ label: "Yağış (mm)", data: g14.rain_mm, backgroundColor: "#0ea5e9", borderRadius: 3 }],
-    },
+    data: { labels: g14.time.map((x) => x.slice(5)), datasets: [{ label: "Yağış (mm)", data: g14.rain_mm, backgroundColor: "#0ea5e9", borderRadius: 3 }] },
     options: {
       responsive: true,
       maintainAspectRatio: false,
@@ -996,14 +1011,16 @@ function renderDistrictCharts() {
       },
     },
   });
-}
 
-function renderDistrictMahalleTable() {
   const mGj = state.mahalleGeoCache[state.selectedDistrict];
   const rows = mGj ? mGj.features.map((f) => f.properties).sort((a, b) => b.nufus_2025 - a.nufus_2025) : [];
   state.mahalleTableRows = rows;
   document.getElementById("mahalleListTitle").textContent = `🏘️ Mahalleler (${rows.length})`;
   drawFilteredMahalleTable(document.getElementById("mahalleFilterInput").value || "");
+
+  const afadRows = state.afadCache[state.selectedDistrict] || [];
+  document.getElementById("districtAfadBadge").textContent = `${afadRows.length} alan`;
+  renderAfadListTable("districtAfadTableWrap", afadRows);
 }
 
 function drawFilteredMahalleTable(q) {
@@ -1014,16 +1031,16 @@ function drawFilteredMahalleTable(q) {
 
   document.getElementById("districtMahalleTableWrap").innerHTML = `
     <table class="data-table">
-      <thead><tr><th>Mahalle</th><th class="num-mono">Nüfus</th><th class="num-mono">Alan</th><th class="num-mono">m²/Kişi</th><th>Durum</th></tr></thead>
+      <thead><tr><th>Mahalle</th><th class="num-mono">Nüfus</th><th class="num-mono">E2SFCA</th><th class="num-mono">15dk</th><th>Karar</th></tr></thead>
       <tbody>
         ${filtered
           .map(
             (m) => `
-          <tr class="clickable-row ${state.selectedMahalle === m.mahalle ? "active-row" : ""}" data-mah="${m.mahalle}">
+          <tr class="clickable-row" data-mah="${m.mahalle}">
             <td><b>${m.mahalle}</b></td>
             <td class="num-mono">${fmtInt(m.nufus_2025)}</td>
-            <td class="num-mono">${m.afad_alan_sayisi}</td>
-            <td class="num-mono">${fmtDec(m.kisi_basi_m2, 2)}</td>
+            <td class="num-mono">${fmtDec(m.e2sfca_m2_kisi, 2)}</td>
+            <td class="num-mono">%${m.erisim_kapsama_yuzde}</td>
             <td>${statusChipHtml(m.yeterlilik_durumu)}</td>
           </tr>`
           )
@@ -1036,26 +1053,140 @@ function drawFilteredMahalleTable(q) {
   });
 }
 
-function highlightMahalleRow(mahalleName) {
-  document.querySelectorAll("#districtMahalleTableWrap tr").forEach((tr) => {
-    tr.classList.toggle("active-row", tr.dataset.mah === mahalleName);
+async function renderMahalleSpecialView() {
+  const d = districtBySlug(state.selectedDistrict);
+  const mGj = state.mahalleGeoCache[state.selectedDistrict];
+  const p = mGj?.features.find((f) => f.properties.mahalle === state.selectedMahalle)?.properties;
+  if (!p) return;
+
+  const reasonClass = p.yeterlilik_durumu === "Yeterli" ? "is-ok" : p.yeterlilik_durumu === "Kritik Açık" || p.yeterlilik_durumu === "Alan Yok" ? "is-crit" : "";
+  document.getElementById("mahalleScorecard").innerHTML = `
+    <div class="scorecard-top">
+      <div>
+        <h3 class="scorecard-title">${p.mahalle} Mahallesi</h3>
+        <div class="scorecard-sub">${d.name} İlçesi · ${fmtDec(p.alan_km2, 2)} km² · ${fmtInt(p.yogunluk_kisi_km2)} kişi/km²</div>
+      </div>
+      ${statusChipHtml(p.yeterlilik_durumu)}
+    </div>
+    <div class="reason-box ${reasonClass}">
+      <b>Bilimsel Karar:</b> ${p.karar_gerekcesi}
+    </div>
+    <div class="metric-grid">
+      <div class="metric-mini"><div class="lbl">2025 TÜİK Nüfusu</div><div class="val">${fmtInt(p.nufus_2025)} <small style="font-size:0.68rem;color:var(--text-muted)">(${fmtInt(p.erkek_2025)}E/${fmtInt(p.kadin_2025)}K)</small></div></div>
+      <div class="metric-mini"><div class="lbl">E2SFCA Gerçek / Ham</div><div class="val">${fmtDec(p.e2sfca_m2_kisi, 2)} / <small style="color:var(--text-muted)">${fmtDec(p.kisi_basi_m2, 2)} m²</small></div></div>
+      <div class="metric-mini"><div class="lbl">15 Dk Erişim (1.2 / 0.8 m/sn)</div><div class="val">%${p.erisim_kapsama_yuzde} <small style="color:var(--text-muted)">(Kırılgan %${p.kirilgan_kapsama_yuzde})</small></div></div>
+      <div class="metric-mini"><div class="lbl">Kör Nokta / AFAD Alan</div><div class="val"><span style="color:#fca5a5">${fmtInt(p.kor_nokta_nufus)}</span> · ${p.afad_alan_sayisi} alan</div></div>
+    </div>`;
+
+  // Paradox Chart: Ham vs E2SFCA vs AFAD & Sphere Standards
+  destroyChart("mahalleStandards");
+  const maxY = Math.max(4.5, p.kisi_basi_m2, p.e2sfca_m2_kisi) * 1.15;
+  state.charts.mahalleStandards = new Chart(document.getElementById("chartMahalleStandards").getContext("2d"), {
+    type: "bar",
+    data: {
+      labels: ["Ham m²/kişi", "E2SFCA Gerçek", "AFAD Asgari", "AFAD Hedef", "Sphere"],
+      datasets: [
+        {
+          label: "m²/kişi",
+          data: [p.kisi_basi_m2, p.e2sfca_m2_kisi, 1.5, 2.5, 3.5],
+          backgroundColor: ["#64748b", mahalleColor(p.yeterlilik_durumu), "#ef4444", "#f59e0b", "#10b981"],
+          borderRadius: 5,
+        },
+      ],
+    },
+    options: {
+      responsive: true,
+      maintainAspectRatio: false,
+      plugins: { legend: { display: false } },
+      scales: {
+        x: { grid: { display: false }, ticks: { color: "#e2e8f0", font: { size: 10 } } },
+        y: { max: Math.round(maxY * 10) / 10, grid: { color: "rgba(148,163,184,0.1)" }, ticks: { color: "#94a3b8", font: { size: 10 } } },
+      },
+    },
   });
-}
 
-function renderDistrictAfadTable() {
-  const all = state.afadCache[state.selectedDistrict] || [];
-  const rows = state.selectedMahalle ? all.filter((a) => a.mahalle === state.selectedMahalle) : all;
-  document.getElementById("afadListTitle").textContent = state.selectedMahalle
-    ? `🏕️ ${state.selectedMahalle} AFAD Alanları`
-    : `🏕️ Resmi AFAD Toplanma Alanları`;
-  document.getElementById("afadListBadge").textContent = `${rows.length} alan`;
-
-  if (!rows.length) {
-    document.getElementById("districtAfadTableWrap").innerHTML = `<div style="color:var(--text-muted);font-size:0.8rem">Bu mahallede kayıtlı resmi AFAD toplanma alanı bulunmuyor.</div>`;
-    return;
+  // MCLP Official Recommendations
+  const mclpList = p.mclp_onerileri || [];
+  const mclpWrap = document.getElementById("mahalleMclpWrap");
+  document.getElementById("mahalleMclpBadge").textContent = `${mclpList.length} Aday · HiGHS MILP`;
+  if (!mclpList.length) {
+    mclpWrap.innerHTML = `<div style="font-size:0.78rem;color:#a7f3d0">Bu mahallede ek konum gerektiren kör nokta açığı bulunmuyor; mevcut alanların periyodik AFAD bakım/altyapı kontrolü yeterlidir.</div>`;
+  } else {
+    mclpWrap.innerHTML = mclpList
+      .map(
+        (rec) => `
+      <div class="mclp-card">
+        <div class="mclp-head">
+          <span class="mclp-title">★ Önerilen Nokta #${rec.sira} (${rec.mahalle})</span>
+          <span class="mono-badge">+${fmtInt(rec.kurtarilan_nufus)} kişi</span>
+        </div>
+        <div>${rec.eylem_onerisi}</div>
+        <div class="mclp-actions">
+          <button class="mclp-btn mclp-fly-btn" data-lat="${rec.lat}" data-lon="${rec.lon}" type="button">📍 Haritada Odaklan</button>
+          <a class="mclp-btn" href="https://www.google.com/maps?q=${rec.lat},${rec.lon}" target="_blank" rel="noopener">🗺️ Google Haritalar ↗</a>
+        </div>
+      </div>`
+      )
+      .join("");
+    mclpWrap.querySelectorAll(".mclp-fly-btn").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        state.map.setView([Number(btn.dataset.lat), Number(btn.dataset.lon)], 16);
+        setMobileTab("map");
+      });
+    });
   }
 
-  document.getElementById("districtAfadTableWrap").innerHTML = `
+  // Mahalle AFAD areas table
+  const mahAfad = (state.afadCache[state.selectedDistrict] || []).filter((a) => a.mahalle === state.selectedMahalle);
+  document.getElementById("mahalleAfadBadge").textContent = `${mahAfad.length} alan`;
+  renderAfadListTable("mahalleAfadTableWrap", mahAfad);
+
+  // Live Open-Meteo at Mahalle's exact (lat, lon)
+  document.getElementById("mahalleLiveCoordBadge").textContent = `${p.lat.toFixed(3)}, ${p.lon.toFixed(3)}`;
+  const envWrap = document.getElementById("mahalleLiveEnvWrap");
+  envWrap.innerHTML = `<div style="font-size:0.78rem;color:var(--text-muted)">Mahalle koordinatı için canlı Open-Meteo verisi alınıyor...</div>`;
+  try {
+    const env = await fetchPointLiveEnv(p.lat, p.lon);
+    envWrap.innerHTML = `
+      <div class="metric-grid" style="margin-bottom:0">
+        <div class="metric-mini"><div class="lbl">Mahalle PM2.5 / AQI</div><div class="val" style="color:${pm25Color(env.hava.pm2_5)}">${fmtDec(env.hava.pm2_5)} µg/m³ <small style="color:var(--text-muted)">(AQI ${env.hava.aqi})</small></div></div>
+        <div class="metric-mini"><div class="lbl">Sıcaklık &amp; Rüzgar</div><div class="val">${fmtDec(env.iklim.sicaklik_c)}°C · ${env.iklim.ruzgar_kmh} km/s ${env.iklim.ruzgar_yon_pusula}</div></div>
+      </div>`;
+    const h72 = env.hava.saatlik_72s;
+    const lbl = h72.time.map((t) => t.slice(5, 16).replace("T", " "));
+    destroyChart("mahalleAir72h");
+    state.charts.mahalleAir72h = new Chart(document.getElementById("chartMahalleAir72h").getContext("2d"), {
+      type: "line",
+      data: {
+        labels: lbl,
+        datasets: [
+          { label: "PM2.5", data: h72.pm2_5, borderColor: "#f59e0b", backgroundColor: "rgba(245,158,11,0.12)", fill: true, tension: 0.3, pointRadius: 0 },
+          { label: "NO₂", data: h72.no2, borderColor: "#38bdf8", tension: 0.3, pointRadius: 0 },
+          { label: "DSÖ (15)", data: lbl.map(() => 15), borderColor: "#10b981", borderDash: [4, 4], borderWidth: 1.2, pointRadius: 0 },
+        ],
+      },
+      options: {
+        responsive: true,
+        maintainAspectRatio: false,
+        plugins: { legend: { labels: { color: "#cbd5e1", font: { size: 10 } } } },
+        scales: {
+          x: { grid: { display: false }, ticks: { color: "#94a3b8", maxTicksLimit: 5, font: { size: 9 } } },
+          y: { grid: { color: "rgba(148,163,184,0.1)" }, ticks: { color: "#94a3b8", font: { size: 9.5 } } },
+        },
+      },
+    });
+  } catch (err) {
+    envWrap.innerHTML = `<div style="font-size:0.78rem;color:var(--text-muted)">Mahalle canlı atmosfer verisi şu an alınamadı.</div>`;
+  }
+}
+
+function renderAfadListTable(targetId, rows) {
+  const el = document.getElementById(targetId);
+  if (!rows.length) {
+    el.innerHTML = `<div style="color:var(--text-muted);font-size:0.78rem">Bu mahallede kayıtlı resmi AFAD toplanma alanı bulunmuyor; MCLP öneri kartındaki komşu/yeni alan planına bakın.</div>`;
+    return;
+  }
+  el.innerHTML = `
     <table class="data-table">
       <thead><tr><th>Alan Adı</th><th>Mahalle</th><th class="num-mono">m²</th></tr></thead>
       <tbody>
@@ -1072,9 +1203,12 @@ function renderDistrictAfadTable() {
       </tbody>
     </table>`;
 
-  document.querySelectorAll("#districtAfadTableWrap .clickable-row").forEach((tr) => {
+  el.querySelectorAll(".clickable-row").forEach((tr) => {
     tr.addEventListener("click", () => {
-      state.map.setView([Number(tr.dataset.lat), Number(tr.dataset.lon)], 16);
+      const lat = Number(tr.dataset.lat);
+      const lon = Number(tr.dataset.lon);
+      state.map.setView([lat, lon], 16);
+      setMobileTab("map");
     });
   });
 }
@@ -1093,7 +1227,7 @@ function setupSearch() {
     }
     const dMatches = state.bootstrap.districts
       .filter((d) => d.name.toLocaleLowerCase("tr-TR").includes(q))
-      .map((d) => ({ type: "ilce", slug: d.slug, title: `${d.name} (İlçe)`, meta: `${d.mahalle_sayisi} mah. · ${fmtInt(d.nufus_2025)} kişi` }));
+      .map((d) => ({ type: "ilce", slug: d.slug, title: `${d.name} (İlçe)`, meta: `${d.mahalle_sayisi} mah. · ${fmtInt(d.nufus_2025)}` }));
 
     const mMatches = state.bootstrap.mahalle_index
       .filter((m) => m.mahalle.toLocaleLowerCase("tr-TR").includes(q) || m.ilce.toLocaleLowerCase("tr-TR").includes(q))
@@ -1104,7 +1238,7 @@ function setupSearch() {
         ilce: m.ilce,
         mahalle: m.mahalle,
         title: `${m.mahalle} Mahallesi (${m.ilce})`,
-        meta: `${fmtInt(m.nufus_2025)} kişi · ${fmtDec(m.kisi_basi_m2, 2)} m²/k`,
+        meta: `${fmtInt(m.nufus_2025)} · ${m.yeterlilik_durumu}`,
       }));
 
     const items = [...dMatches, ...mMatches].slice(0, 16);
@@ -1143,9 +1277,7 @@ function setupSearch() {
     dropdown.classList.add("hidden");
   });
   document.addEventListener("click", (e) => {
-    if (!document.getElementById("searchWrap").contains(e.target)) {
-      dropdown.classList.add("hidden");
-    }
+    if (!document.getElementById("searchWrap").contains(e.target)) dropdown.classList.add("hidden");
   });
 }
 
@@ -1179,13 +1311,13 @@ function renderSourcesModal() {
 
   document.getElementById("sourcesModalBody").innerHTML = `
     ${apiLinksHtml}
-    <div style="font-size:0.8rem;color:var(--text-muted)">
+    <div style="font-size:0.79rem;color:var(--text-muted)">
       <b>Doğruluk Özeti:</b> ${meta.ilce_sayisi} ilçe, ${meta.mahalle_sayisi} mahalle poligonu, ${meta.afad_alan_sayisi} resmi AFAD alanı
-      (<b>${kStats.tam_koordinat}</b> doğrulanmış nokta koordinatı, <b>${kStats.mahalle_poligon_ici}</b> resmi mahalle poligon içi yerleşim,
+      (<b>${kStats.tam_koordinat}</b> doğrulanmış saha koordinatı, <b>${kStats.mahalle_poligon_ici}</b> resmi mahalle poligon içi yerleşim,
       <b>${kStats.eslesmeyen_mahalle}</b> eşleşmeyen mahalle).
     </div>
     <table class="data-table">
-      <thead><tr><th>Veri Katmanı / Kurum</th><th>Etiket</th><th>Kapsam</th><th>Bağlantı</th></tr></thead>
+      <thead><tr><th>Veri Katmanı / Yöntem</th><th>Etiket</th><th>Kapsam</th><th>Bağlantı</th></tr></thead>
       <tbody>${kaynakRows}</tbody>
     </table>`;
 }
@@ -1194,7 +1326,6 @@ async function boot() {
   initMap();
   setupSearch();
 
-  // Wire controls
   document.querySelectorAll(".mode-btn").forEach((btn) => {
     btn.addEventListener("click", async () => {
       state.mode = btn.dataset.mode;
@@ -1206,8 +1337,14 @@ async function boot() {
     });
   });
 
+  document.getElementById("mobTabMap").addEventListener("click", () => setMobileTab("map"));
+  document.getElementById("mobTabPanel").addEventListener("click", () => setMobileTab("panel"));
   document.getElementById("backToProvinceBtn").addEventListener("click", resetToProvince);
-  document.getElementById("chkShowKaf").addEventListener("change", renderMapLayers);
+  document.getElementById("backToDistrictBtn").addEventListener("click", resetToDistrict);
+
+  for (const id of ["chkShowKaf", "chkShowBlindSpots", "chkShowMclp"]) {
+    document.getElementById(id).addEventListener("change", renderMapLayers);
+  }
   document.getElementById("chkShowAfadMarkers").addEventListener("change", async () => {
     if (!state.selectedDistrict && !state.afadCache.all && state.mode === "afad") {
       await fetchAfadAreas("all");
@@ -1219,9 +1356,7 @@ async function boot() {
   document.getElementById("fullscreenMapBtn").addEventListener("click", () => {
     const mp = document.getElementById("mapPanel");
     mp.classList.toggle("is-fullscreen");
-    document.getElementById("fullscreenMapBtn").textContent = mp.classList.contains("is-fullscreen")
-      ? "✕ Küçült"
-      : "⛶ Tam Ekran";
+    document.getElementById("fullscreenMapBtn").textContent = mp.classList.contains("is-fullscreen") ? "✕ Küçült" : "⛶ Tam Ekran";
     setTimeout(() => state.map.invalidateSize(), 150);
   });
 
@@ -1240,7 +1375,6 @@ async function boot() {
   document.getElementById("refreshBtn").addEventListener("click", async () => {
     const btn = document.getElementById("refreshBtn");
     btn.disabled = true;
-    btn.textContent = "⏳ Yenileniyor...";
     try {
       if (window.STATIC_MODE) {
         const [bootData] = await loadBootstrapStatic();
@@ -1253,11 +1387,9 @@ async function boot() {
       renderSidePanel();
     } finally {
       btn.disabled = false;
-      btn.textContent = "↻ Yenile";
     }
   });
 
-  // Initial parallel data fetch
   const [bootstrap, districtsGeo] = window.STATIC_MODE
     ? await loadBootstrapStatic()
     : await Promise.all([fetchJson("/api/bootstrap"), fetchJson("/api/geo/districts")]);

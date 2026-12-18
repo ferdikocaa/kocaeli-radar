@@ -1,5 +1,5 @@
 {
-  "generated_at": "2026-12-18T14:27:23.250478+00:00",
+  "generated_at": "2026-12-18T14:52:07.834052+00:00",
   "il": "Kocaeli",
   "ilce_sayisi": 12,
   "mahalle_sayisi": 472,
@@ -151,6 +151,20 @@
       "kurum": "Open-Meteo Meteoroloji API",
       "url": "https://api.open-meteo.com/v1/forecast",
       "kapsam": "12 ilçe sıcaklık, rüzgar, 14 günlük yağış toplamı"
+    },
+    {
+      "katman": "E2SFCA Mekânsal Erişilebilirlik & AFAD/Sphere Standartları",
+      "etiket": "[BİLİMSEL MODEL]",
+      "kurum": "Luo & Qi (2009) E2SFCA · AFAD/TAMP (1.5–2.5 m²) · Sphere (3.5 m²)",
+      "url": "https://www.afad.gov.tr/afet-ve-acil-durum-toplanma-alanlari",
+      "kapsam": "Gauss mesafe sönümlü (842 m / 562 m) kalabalık rekabeti ve 4 ölçütlü yeterlilik"
+    },
+    {
+      "katman": "Yeni Alan Yer Seçimi Optimizasyonu (MCLP — HiGHS MILP)",
+      "etiket": "[OPTİMİZASYON]",
+      "kurum": "Church & ReVelle (1974) Maximal Covering Location Problem (SciPy HiGHS)",
+      "url": "https://docs.scipy.org/doc/scipy/reference/generated/scipy.optimize.milp.html",
+      "kapsam": "Mahalle içi kör nokta nüfusunu 842 m çapında maksimize eden aday noktalar"
     }
   ]
 }

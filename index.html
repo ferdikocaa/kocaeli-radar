@@ -2,26 +2,44 @@
 <html lang="tr">
 <head>
   <meta charset="UTF-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>Kocaeli Açık Şehir Radarı — 12 İlçe · 472 Mahalle · Canlı Veri</title>
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+  <title>Kocaeli Açık Şehir Radarı — 12 İlçe · 472 Mahalle · E2SFCA &amp; MCLP</title>
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500;600;700&family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap" rel="stylesheet" />
   <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" crossorigin="" />
   <link rel="stylesheet" href="./styles.css" />
 </head>
-<body>
+<body class="mobile-tab-map">
   <div id="app" class="app-shell">
     <!-- Top Command Bar -->
     <header class="topbar">
-      <div class="brand-wrap">
-        <div class="brand-icon" aria-hidden="true">
-          <span class="radar-ring"></span>
-          <span class="radar-dot"></span>
+      <div class="topbar-row1">
+        <div class="brand-wrap">
+          <div class="brand-icon" aria-hidden="true">
+            <span class="radar-ring"></span>
+            <span class="radar-dot"></span>
+          </div>
+          <div>
+            <div class="brand-title">KOCAELİ AÇIK ŞEHİR RADARI</div>
+            <div class="brand-sub">12 İlçe · 472 Mahalle · E2SFCA &amp; MCLP + Canlı Açık Veri</div>
+          </div>
         </div>
-        <div>
-          <div class="brand-title">KOCAELİ AÇIK ŞEHİR RADARI</div>
-          <div class="brand-sub">12 İlçe · 472 Resmi Mahalle · Canlı Atmosfer, Sismik &amp; AFAD Envanteri</div>
+
+        <div class="topbar-actions">
+          <div id="liveBadge" class="live-pill" title="Open-Meteo ve AFAD API canlı bağlantı durumu">
+            <span class="pulse-dot"></span>
+            <span id="liveTimeText">YÜKLENİYOR</span>
+          </div>
+          <button id="refreshBtn" class="btn-ghost" type="button" title="Canlı API verilerini yenile">
+            ↻ <span class="hide-xs">Yenile</span>
+          </button>
+          <button id="themeToggleBtn" class="btn-ghost" type="button" title="Harita altlığını değiştir">
+            ☀️ <span class="hide-xs">Açık Altlık</span>
+          </button>
+          <button id="sourcesBtn" class="btn-primary" type="button">
+            📡 <span class="hide-xs">Açık API &amp; Kaynakça</span>
+          </button>
         </div>
       </div>
 
@@ -31,31 +49,15 @@
           id="globalSearchInput"
           type="text"
           autocomplete="off"
-          placeholder="Mahalle veya ilçe ara... (Örn: Özgürlük, Yahyakaptan, Diliskelesi)"
+          placeholder="Mahalle veya ilçe ara... (Örn: Özgürlük, Akse, Yahyakaptan)"
           aria-label="Mahalle veya ilçe ara"
         />
         <button id="clearSearchBtn" class="clear-search-btn hidden" title="Aramayı temizle" type="button">✕</button>
         <div id="searchDropdown" class="search-dropdown hidden"></div>
       </div>
-
-      <div class="topbar-actions">
-        <div id="liveBadge" class="live-pill" title="Open-Meteo ve AFAD API canlı bağlantı durumu">
-          <span class="pulse-dot"></span>
-          <span id="liveTimeText">YÜKLENİYOR...</span>
-        </div>
-        <button id="refreshBtn" class="btn-ghost" type="button" title="Canlı API verilerini yenile">
-          ↻ Yenile
-        </button>
-        <button id="themeToggleBtn" class="btn-ghost" type="button" title="Harita altlığını değiştir">
-          🗺️ Açık Altlık
-        </button>
-        <button id="sourcesBtn" class="btn-primary" type="button">
-          📡 Açık API &amp; Kaynakça
-        </button>
-      </div>
     </header>
 
-    <!-- 4 Awareness KPI Cards -->
+    <!-- 4 Awareness KPI Cards (swipeable on mobile) -->
     <section class="kpi-strip" id="kpiStrip">
       <article class="kpi-card kpi-air" id="kpiAirCard">
         <div class="kpi-head">
@@ -68,7 +70,7 @@
 
       <article class="kpi-card kpi-afad" id="kpiAfadCard">
         <div class="kpi-head">
-          <span class="kpi-label">AFAD TOPLANMA ALTYAPISI</span>
+          <span class="kpi-label">AFAD TOPLANMA &amp; E2SFCA</span>
           <span class="tag tag-official">[RESMİ AFAD]</span>
         </div>
         <div class="kpi-value" id="kpiAfadVal">—</div>
@@ -108,30 +110,48 @@
       </div>
     </section>
 
-    <!-- Main Split Workspace: Map (62%) + Analytics (38%) -->
+    <!-- Mobile Sticky Switcher (Map vs Scorecard/Recommendations) -->
+    <nav class="mobile-view-switch" id="mobileViewSwitch" aria-label="Mobil Görünüm Geçişi">
+      <button class="mob-tab active" data-mob-tab="map" id="mobTabMap" type="button">🗺️ Harita</button>
+      <button class="mob-tab" data-mob-tab="panel" id="mobTabPanel" type="button">📊 Karne &amp; Öneriler</button>
+    </nav>
+
+    <!-- Main Split Workspace: Map (62%) + Context Analytics (38%) -->
     <main class="workspace">
       <!-- Left: Interactive Map -->
       <section class="map-panel" id="mapPanel">
         <div id="map"></div>
 
-        <!-- Floating Breadcrumb & Layer Toggles -->
+        <!-- Floating Breadcrumb -->
         <div class="map-top-overlay">
           <button id="backToProvinceBtn" class="breadcrumb-btn hidden" type="button">
-            ← Kocaeli Geneli (12 İlçe)
+            ← Kocaeli
+          </button>
+          <button id="backToDistrictBtn" class="breadcrumb-btn hidden" type="button">
+            ← İlçe
           </button>
           <div id="activeLocationChip" class="location-chip">
-            📍 Kocaeli İli · 12 İlçe Görünümü
+            📍 Kocaeli İli · 12 İlçe
           </div>
         </div>
 
+        <!-- Map Layer Toggles -->
         <div class="map-layer-toggles" id="mapLayerToggles">
-          <label class="toggle-chip">
+          <label class="toggle-chip" title="Kuzey Anadolu Fayı segmentini göster">
             <input type="checkbox" id="chkShowKaf" checked />
-            <span>KAF Fay Hattı</span>
+            <span>KAF</span>
           </label>
-          <label class="toggle-chip">
+          <label class="toggle-chip" title="Resmi AFAD toplanma alanlarını göster">
             <input type="checkbox" id="chkShowAfadMarkers" checked />
-            <span>AFAD Alanları</span>
+            <span>AFAD</span>
+          </label>
+          <label class="toggle-chip" title="E2SFCA yetersiz erişim / kör nokta hücrelerini göster">
+            <input type="checkbox" id="chkShowBlindSpots" checked />
+            <span>Kör Nokta</span>
+          </label>
+          <label class="toggle-chip" title="MCLP (HiGHS MILP) önerilen yeni alanları göster">
+            <input type="checkbox" id="chkShowMclp" checked />
+            <span>★ MCLP</span>
           </label>
         </div>
 
@@ -143,12 +163,12 @@
         <div class="map-legend" id="mapLegend"></div>
       </section>
 
-      <!-- Right: Smart Context Analytics Panel -->
+      <!-- Right: Smart 3-Level Analytics Panel -->
       <aside class="side-panel" id="sidePanel">
-        <!-- Context A: Province-wide Overview -->
+        <!-- Context 1: Province-wide Overview -->
         <div id="provinceView" class="panel-view">
           <div class="panel-card highlight-banner" id="provinceInsightBox">
-            <div class="insight-title">📊 Bugün Kocaeli'de Öne Çıkan Gerçekler</div>
+            <div class="insight-title">📊 Bugün Kocaeli'de Bilimsel Gerçeklik (E2SFCA + Canlı API)</div>
             <p class="insight-text" id="provinceInsightText">Veriler analiz ediliyor...</p>
           </div>
 
@@ -182,16 +202,16 @@
 
           <div class="panel-card">
             <div class="card-header">
-              <h3>⚠️ Kişi Başı En Kısıtlı / Kritik Mahalleler</h3>
-              <span class="mono-badge">1.5 m²/kişi ölçütü</span>
+              <h3>⚠️ E2SFCA'ya Göre En Kritik Mahalleler</h3>
+              <span class="mono-badge">1.5 m² / 842m ölçütü</span>
             </div>
             <div class="mini-table-wrap" id="criticalMahalleTableWrap"></div>
           </div>
         </div>
 
-        <!-- Context B: District / Mahalle Drill-Down Scorecard -->
-        <div id="detailView" class="panel-view hidden">
-          <div class="panel-card scorecard-card" id="detailScorecard"></div>
+        <!-- Context 2: District Overview -->
+        <div id="districtView" class="panel-view hidden">
+          <div class="panel-card scorecard-card" id="districtScorecard"></div>
 
           <div class="panel-card">
             <div class="card-header">
@@ -223,10 +243,52 @@
 
           <div class="panel-card">
             <div class="card-header">
-              <h3 id="afadListTitle">🏕️ Resmi AFAD Toplanma Alanları</h3>
-              <span class="mono-badge" id="afadListBadge">0 alan</span>
+              <h3 id="districtAfadTitle">🏕️ Resmi AFAD Toplanma Alanları</h3>
+              <span class="mono-badge" id="districtAfadBadge">0 alan</span>
             </div>
             <div class="mini-table-wrap" id="districtAfadTableWrap"></div>
+          </div>
+        </div>
+
+        <!-- Context 3: Dedicated Mahalle Özel Modu -->
+        <div id="mahalleView" class="panel-view hidden">
+          <div class="panel-card scorecard-card" id="mahalleScorecard"></div>
+
+          <div class="panel-card">
+            <div class="card-header">
+              <h3>📐 Kapasite Paradoksu: Ham vs E2SFCA (m²/kişi)</h3>
+              <span class="mono-badge">AFAD 1.5/2.5 · Sphere 3.5</span>
+            </div>
+            <div class="chart-box chart-short">
+              <canvas id="chartMahalleStandards"></canvas>
+            </div>
+          </div>
+
+          <div class="panel-card">
+            <div class="card-header">
+              <h3>★ MCLP Yer Seçimi &amp; Resmi Öneriler</h3>
+              <span class="mono-badge" id="mahalleMclpBadge">HiGHS MILP</span>
+            </div>
+            <div id="mahalleMclpWrap" class="mclp-list"></div>
+          </div>
+
+          <div class="panel-card">
+            <div class="card-header">
+              <h3>🌫️ Mahalle Konumuna Özel Canlı Hava &amp; İklim</h3>
+              <span class="mono-badge" id="mahalleLiveCoordBadge">Koordinat</span>
+            </div>
+            <div id="mahalleLiveEnvWrap"></div>
+            <div class="chart-box chart-short" style="margin-top:8px">
+              <canvas id="chartMahalleAir72h"></canvas>
+            </div>
+          </div>
+
+          <div class="panel-card">
+            <div class="card-header">
+              <h3 id="mahalleAfadTitle">🏕️ Mahalledeki Resmi AFAD Alanları</h3>
+              <span class="mono-badge" id="mahalleAfadBadge">0 alan</span>
+            </div>
+            <div class="mini-table-wrap" id="mahalleAfadTableWrap"></div>
           </div>
         </div>
       </aside>
@@ -238,8 +300,8 @@
     <div class="modal-card">
       <div class="modal-header">
         <div>
-          <h2 id="modalTitle">📡 Açık Veri Kaynakları, Doğruluk Karnesi &amp; JSON API</h2>
-          <p>Bu platformdaki tüm rakamlar resmi kurumsal yayınlardan ve canlı açık API'lerden üretilir.</p>
+          <h2 id="modalTitle">📡 Açık Veri Kaynakları, Bilimsel Modeller &amp; JSON API</h2>
+          <p>E2SFCA (Luo &amp; Qi 2009), MCLP (Church &amp; ReVelle 1974), AFAD/TAMP &amp; Sphere standartlarıyla üretilir.</p>
         </div>
         <button id="closeModalBtn" class="btn-ghost" type="button">✕ Kapat</button>
       </div>
