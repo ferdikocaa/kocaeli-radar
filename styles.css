@@ -1052,6 +1052,16 @@ body {
   background: #0f172a;
 }
 
+@media (max-width: 1039px) {
+  .search-wrap {
+    flex: 0 0 auto;
+    width: 100%;
+    max-width: 100%;
+    height: 44px;
+    min-height: 44px;
+  }
+}
+
 /* Tablet */
 @media (max-width: 1120px) {
   .kpi-strip {
@@ -1199,43 +1209,56 @@ body {
   }
 
   .map-panel {
-    height: calc(100dvh - 285px);
-    min-height: 380px;
+    height: auto;
+    min-height: 0;
+    display: flex;
+    flex-direction: column;
+  }
+
+  #map {
+    height: 54dvh;
+    min-height: 360px;
+    flex: 0 0 auto;
   }
 
   .map-top-overlay {
     top: 8px;
     left: 48px;
-    max-width: calc(100% - 58px);
+    max-width: calc(100% - 140px);
+  }
+
+  .map-fs-btn {
+    top: 8px;
+    right: 8px;
+    bottom: auto;
+    padding: 5px 8px;
+    font-size: 0.7rem;
   }
 
   .map-layer-toggles {
-    top: auto;
-    bottom: 52px;
-    right: 8px;
-    left: 8px;
+    position: static;
+    padding: 7px 8px;
+    background: #0e1526;
+    border-top: 1px solid var(--border);
     justify-content: flex-start;
+    gap: 6px;
   }
 
   .toggle-chip {
     padding: 4px 7px;
-    font-size: 0.68rem;
+    font-size: 0.7rem;
   }
 
   .map-legend {
-    bottom: 8px;
-    left: 8px;
-    max-width: calc(100% - 102px);
-    padding: 5px 8px;
-    font-size: 0.66rem;
+    position: static;
+    max-width: 100%;
+    border-radius: 0;
+    border: none;
+    border-top: 1px solid var(--border);
+    background: #0b1120;
+    padding: 6px 8px;
+    font-size: 0.68rem;
     gap: 6px;
-  }
-
-  .map-fs-btn {
-    bottom: 8px;
-    right: 8px;
-    padding: 5px 8px;
-    font-size: 0.7rem;
   }
 
   .modal-backdrop {
