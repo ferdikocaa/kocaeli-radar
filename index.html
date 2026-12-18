@@ -1,0 +1,255 @@
+<!DOCTYPE html>
+<html lang="tr">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Kocaeli Açık Şehir Radarı — 12 İlçe · 472 Mahalle · Canlı Veri</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500;600;700&family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap" rel="stylesheet" />
+  <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" crossorigin="" />
+  <link rel="stylesheet" href="./styles.css" />
+</head>
+<body>
+  <div id="app" class="app-shell">
+    <!-- Top Command Bar -->
+    <header class="topbar">
+      <div class="brand-wrap">
+        <div class="brand-icon" aria-hidden="true">
+          <span class="radar-ring"></span>
+          <span class="radar-dot"></span>
+        </div>
+        <div>
+          <div class="brand-title">KOCAELİ AÇIK ŞEHİR RADARI</div>
+          <div class="brand-sub">12 İlçe · 472 Resmi Mahalle · Canlı Atmosfer, Sismik &amp; AFAD Envanteri</div>
+        </div>
+      </div>
+
+      <div class="search-wrap" id="searchWrap">
+        <span class="search-ico">🔍</span>
+        <input
+          id="globalSearchInput"
+          type="text"
+          autocomplete="off"
+          placeholder="Mahalle veya ilçe ara... (Örn: Özgürlük, Yahyakaptan, Diliskelesi)"
+          aria-label="Mahalle veya ilçe ara"
+        />
+        <button id="clearSearchBtn" class="clear-search-btn hidden" title="Aramayı temizle" type="button">✕</button>
+        <div id="searchDropdown" class="search-dropdown hidden"></div>
+      </div>
+
+      <div class="topbar-actions">
+        <div id="liveBadge" class="live-pill" title="Open-Meteo ve AFAD API canlı bağlantı durumu">
+          <span class="pulse-dot"></span>
+          <span id="liveTimeText">YÜKLENİYOR...</span>
+        </div>
+        <button id="refreshBtn" class="btn-ghost" type="button" title="Canlı API verilerini yenile">
+          ↻ Yenile
+        </button>
+        <button id="themeToggleBtn" class="btn-ghost" type="button" title="Harita altlığını değiştir">
+          🗺️ Açık Altlık
+        </button>
+        <button id="sourcesBtn" class="btn-primary" type="button">
+          📡 Açık API &amp; Kaynakça
+        </button>
+      </div>
+    </header>
+
+    <!-- 4 Awareness KPI Cards -->
+    <section class="kpi-strip" id="kpiStrip">
+      <article class="kpi-card kpi-air" id="kpiAirCard">
+        <div class="kpi-head">
+          <span class="kpi-label">CANLI HAVA &amp; SAĞLIK ETKİSİ</span>
+          <span class="tag tag-live">[CANLI API]</span>
+        </div>
+        <div class="kpi-value" id="kpiAirVal">—</div>
+        <div class="kpi-sub" id="kpiAirSub">Yükleniyor...</div>
+      </article>
+
+      <article class="kpi-card kpi-afad" id="kpiAfadCard">
+        <div class="kpi-head">
+          <span class="kpi-label">AFAD TOPLANMA ALTYAPISI</span>
+          <span class="tag tag-official">[RESMİ AFAD]</span>
+        </div>
+        <div class="kpi-value" id="kpiAfadVal">—</div>
+        <div class="kpi-sub" id="kpiAfadSub">Yükleniyor...</div>
+      </article>
+
+      <article class="kpi-card kpi-quake" id="kpiQuakeCard">
+        <div class="kpi-head">
+          <span class="kpi-label">AFAD CANLI SİSMİK AKTİVİTE</span>
+          <span class="tag tag-live">[CANLI API]</span>
+        </div>
+        <div class="kpi-value" id="kpiQuakeVal">—</div>
+        <div class="kpi-sub" id="kpiQuakeSub">Yükleniyor...</div>
+      </article>
+
+      <article class="kpi-card kpi-pop" id="kpiPopCard">
+        <div class="kpi-head">
+          <span class="kpi-label">2025 NÜFUS &amp; İKLİM RADARI</span>
+          <span class="tag tag-tuik">[TÜİK 2025]</span>
+        </div>
+        <div class="kpi-value" id="kpiPopVal">—</div>
+        <div class="kpi-sub" id="kpiPopSub">Yükleniyor...</div>
+      </article>
+    </section>
+
+    <!-- Radar Mode Switcher + District Quick Pills -->
+    <section class="control-bar">
+      <div class="mode-tabs" role="tablist" aria-label="Radar Katmanları">
+        <button class="mode-btn active" data-mode="air" type="button">🌫️ Canlı Hava &amp; Sanayi</button>
+        <button class="mode-btn" data-mode="afad" type="button">🛡️ Deprem &amp; Toplanma Alanları</button>
+        <button class="mode-btn" data-mode="quakes" type="button">🌋 Canlı Depremler (AFAD)</button>
+        <button class="mode-btn" data-mode="climate" type="button">🌧️ İklim, Yağış &amp; Rüzgar</button>
+      </div>
+
+      <div class="district-pills" id="districtPills">
+        <button class="d-pill active" data-slug="all" type="button">Tüm Kocaeli (12)</button>
+      </div>
+    </section>
+
+    <!-- Main Split Workspace: Map (62%) + Analytics (38%) -->
+    <main class="workspace">
+      <!-- Left: Interactive Map -->
+      <section class="map-panel" id="mapPanel">
+        <div id="map"></div>
+
+        <!-- Floating Breadcrumb & Layer Toggles -->
+        <div class="map-top-overlay">
+          <button id="backToProvinceBtn" class="breadcrumb-btn hidden" type="button">
+            ← Kocaeli Geneli (12 İlçe)
+          </button>
+          <div id="activeLocationChip" class="location-chip">
+            📍 Kocaeli İli · 12 İlçe Görünümü
+          </div>
+        </div>
+
+        <div class="map-layer-toggles" id="mapLayerToggles">
+          <label class="toggle-chip">
+            <input type="checkbox" id="chkShowKaf" checked />
+            <span>KAF Fay Hattı</span>
+          </label>
+          <label class="toggle-chip">
+            <input type="checkbox" id="chkShowAfadMarkers" checked />
+            <span>AFAD Alanları</span>
+          </label>
+        </div>
+
+        <button id="fullscreenMapBtn" class="map-fs-btn" type="button" title="Haritayı büyüt/küçült">
+          ⛶ Tam Ekran
+        </button>
+
+        <!-- Dynamic Legend -->
+        <div class="map-legend" id="mapLegend"></div>
+      </section>
+
+      <!-- Right: Smart Context Analytics Panel -->
+      <aside class="side-panel" id="sidePanel">
+        <!-- Context A: Province-wide Overview -->
+        <div id="provinceView" class="panel-view">
+          <div class="panel-card highlight-banner" id="provinceInsightBox">
+            <div class="insight-title">📊 Bugün Kocaeli'de Öne Çıkan Gerçekler</div>
+            <p class="insight-text" id="provinceInsightText">Veriler analiz ediliyor...</p>
+          </div>
+
+          <div class="panel-card">
+            <div class="card-header">
+              <h3>🌫️ 12 İlçe Canlı Hava Kalitesi (PM2.5 µg/m³)</h3>
+              <span class="mono-badge">DSÖ 24s Sınır: 15</span>
+            </div>
+            <div class="chart-box chart-tall">
+              <canvas id="chartProvinceAir"></canvas>
+            </div>
+          </div>
+
+          <div class="panel-card">
+            <div class="card-header">
+              <h3>🛡️ AFAD Altyapı Eşitsizliği (% Hazırlık)</h3>
+              <span class="mono-badge">Elektrik · Su · WC</span>
+            </div>
+            <div class="chart-box chart-tall">
+              <canvas id="chartProvinceAfad"></canvas>
+            </div>
+          </div>
+
+          <div class="panel-card">
+            <div class="card-header">
+              <h3>🌋 Son Canlı Depremler (AFAD 90 Gün)</h3>
+              <span class="mono-badge" id="quakeFeedCount">0 olay</span>
+            </div>
+            <div class="feed-list" id="quakeFeedList"></div>
+          </div>
+
+          <div class="panel-card">
+            <div class="card-header">
+              <h3>⚠️ Kişi Başı En Kısıtlı / Kritik Mahalleler</h3>
+              <span class="mono-badge">1.5 m²/kişi ölçütü</span>
+            </div>
+            <div class="mini-table-wrap" id="criticalMahalleTableWrap"></div>
+          </div>
+        </div>
+
+        <!-- Context B: District / Mahalle Drill-Down Scorecard -->
+        <div id="detailView" class="panel-view hidden">
+          <div class="panel-card scorecard-card" id="detailScorecard"></div>
+
+          <div class="panel-card">
+            <div class="card-header">
+              <h3>📈 72 Saatlik Canlı Hava Kirliliği Trendi</h3>
+              <span class="mono-badge">PM2.5 &amp; NO₂ (µg/m³)</span>
+            </div>
+            <div class="chart-box">
+              <canvas id="chartDistrictAir72h"></canvas>
+            </div>
+          </div>
+
+          <div class="panel-card">
+            <div class="card-header">
+              <h3>🌧️ Son 14 Günlük Yağış Rejimi (mm)</h3>
+              <span class="mono-badge" id="rain14dBadge">0 mm</span>
+            </div>
+            <div class="chart-box chart-short">
+              <canvas id="chartDistrictRain14d"></canvas>
+            </div>
+          </div>
+
+          <div class="panel-card">
+            <div class="card-header">
+              <h3 id="mahalleListTitle">🏘️ Mahalle Yeterlilik Karnesi</h3>
+              <input id="mahalleFilterInput" class="inline-filter" type="text" placeholder="Mahalle süz..." />
+            </div>
+            <div class="mini-table-wrap" id="districtMahalleTableWrap"></div>
+          </div>
+
+          <div class="panel-card">
+            <div class="card-header">
+              <h3 id="afadListTitle">🏕️ Resmi AFAD Toplanma Alanları</h3>
+              <span class="mono-badge" id="afadListBadge">0 alan</span>
+            </div>
+            <div class="mini-table-wrap" id="districtAfadTableWrap"></div>
+          </div>
+        </div>
+      </aside>
+    </main>
+  </div>
+
+  <!-- Open API & Sources Modal -->
+  <div id="sourcesModal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="modalTitle">
+    <div class="modal-card">
+      <div class="modal-header">
+        <div>
+          <h2 id="modalTitle">📡 Açık Veri Kaynakları, Doğruluk Karnesi &amp; JSON API</h2>
+          <p>Bu platformdaki tüm rakamlar resmi kurumsal yayınlardan ve canlı açık API'lerden üretilir.</p>
+        </div>
+        <button id="closeModalBtn" class="btn-ghost" type="button">✕ Kapat</button>
+      </div>
+      <div class="modal-body" id="sourcesModalBody"></div>
+    </div>
+  </div>
+
+  <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js" crossorigin=""></script>
+  <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.3/dist/chart.umd.min.js" crossorigin=""></script>
+  <script>window.STATIC_MODE = true;</script>
+  <script src="./app.js"></script>
+</body>
+</html>

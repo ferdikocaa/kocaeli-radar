@@ -1,0 +1,156 @@
+{
+  "generated_at": "2026-12-18T14:27:23.250478+00:00",
+  "il": "Kocaeli",
+  "ilce_sayisi": 12,
+  "mahalle_sayisi": 472,
+  "afad_alan_sayisi": 708,
+  "afad_toplam_m2": 8792219,
+  "toplam_nufus_2025": 2160899,
+  "koordinat_kalite_dagilimi": {
+    "tam_koordinat": 602,
+    "mahalle_poligon_ici": 106,
+    "eslesmeyen_mahalle": 0
+  },
+  "tuik_eslesme_ozeti": {
+    "basiskele": {
+      "ilce": "Başiskele",
+      "tuik_satir": 37,
+      "poligon_mahalle": 37,
+      "eslesen_satir": 37,
+      "toplam_nufus_2025": 131387,
+      "eslesmeyen_tuik": []
+    },
+    "cayirova": {
+      "ilce": "Çayırova",
+      "tuik_satir": 9,
+      "poligon_mahalle": 9,
+      "eslesen_satir": 9,
+      "toplam_nufus_2025": 162262,
+      "eslesmeyen_tuik": []
+    },
+    "darica": {
+      "ilce": "Darıca",
+      "tuik_satir": 14,
+      "poligon_mahalle": 14,
+      "eslesen_satir": 14,
+      "toplam_nufus_2025": 235632,
+      "eslesmeyen_tuik": []
+    },
+    "derince": {
+      "ilce": "Derince",
+      "tuik_satir": 17,
+      "poligon_mahalle": 17,
+      "eslesen_satir": 17,
+      "toplam_nufus_2025": 147892,
+      "eslesmeyen_tuik": []
+    },
+    "dilovasi": {
+      "ilce": "Dilovası",
+      "tuik_satir": 12,
+      "poligon_mahalle": 12,
+      "eslesen_satir": 12,
+      "toplam_nufus_2025": 55141,
+      "eslesmeyen_tuik": []
+    },
+    "gebze": {
+      "ilce": "Gebze",
+      "tuik_satir": 40,
+      "poligon_mahalle": 40,
+      "eslesen_satir": 40,
+      "toplam_nufus_2025": 414910,
+      "eslesmeyen_tuik": []
+    },
+    "golcuk": {
+      "ilce": "Gölcük",
+      "tuik_satir": 50,
+      "poligon_mahalle": 50,
+      "eslesen_satir": 50,
+      "toplam_nufus_2025": 181227,
+      "eslesmeyen_tuik": []
+    },
+    "izmit": {
+      "ilce": "İzmit",
+      "tuik_satir": 102,
+      "poligon_mahalle": 102,
+      "eslesen_satir": 102,
+      "toplam_nufus_2025": 381254,
+      "eslesmeyen_tuik": []
+    },
+    "kandira": {
+      "ilce": "Kandıra",
+      "tuik_satir": 96,
+      "poligon_mahalle": 96,
+      "eslesen_satir": 96,
+      "toplam_nufus_2025": 54260,
+      "eslesmeyen_tuik": []
+    },
+    "karamursel": {
+      "ilce": "Karamürsel",
+      "tuik_satir": 27,
+      "poligon_mahalle": 27,
+      "eslesen_satir": 27,
+      "toplam_nufus_2025": 59488,
+      "eslesmeyen_tuik": []
+    },
+    "kartepe": {
+      "ilce": "Kartepe",
+      "tuik_satir": 32,
+      "poligon_mahalle": 32,
+      "eslesen_satir": 32,
+      "toplam_nufus_2025": 154369,
+      "eslesmeyen_tuik": []
+    },
+    "korfez": {
+      "ilce": "Körfez",
+      "tuik_satir": 36,
+      "poligon_mahalle": 36,
+      "eslesen_satir": 36,
+      "toplam_nufus_2025": 183077,
+      "eslesmeyen_tuik": []
+    }
+  },
+  "kaynaklar": [
+    {
+      "katman": "Kocaeli 12 İlçe & Mahalle Kesin Sınır Poligonları",
+      "etiket": "[KESİN SINIR]",
+      "kurum": "Türkiye Harita Verisi (Kocaeli Mahalle KML)",
+      "url": "https://raw.githubusercontent.com/ttezer/turkiye-harita-verisi/master/dist/geojson/mahalle-geometrileri-by-district-v2/TR-D-41-001.geojson",
+      "kapsam": "12 ilçe, 472 mahalle poligonu"
+    },
+    {
+      "katman": "2025 ADNKS Mahalle Nüfusları",
+      "etiket": "[TÜİK 2025]",
+      "kurum": "TÜİK / Nüfusune",
+      "url": "https://www.nufusune.com/kocaeli-nufusu",
+      "kapsam": "2.160.899 kişi (12 ilçe)"
+    },
+    {
+      "katman": "Resmi Afet Toplanma Alanları & Altyapı Çizelgesi",
+      "etiket": "[RESMİ AFAD]",
+      "kurum": "T.C. Kocaeli Valiliği İl AFAD Müdürlüğü",
+      "url": "https://kocaeli.afad.gov.tr/toplanma-alani",
+      "kapsam": "708 resmi alan, ilçe bazlı Elektrik/Su/WC/Levha envanteri"
+    },
+    {
+      "katman": "Anlık Hava Kalitesi (PM2.5, PM10, NO₂, SO₂, AQI) & 72s Trend",
+      "etiket": "[CANLI API]",
+      "kurum": "Open-Meteo / Copernicus CAMS Atmosfer Verisi",
+      "url": "https://air-quality-api.open-meteo.com/v1/air-quality",
+      "kapsam": "12 ilçe saatlik akış (15 dk önbellek)"
+    },
+    {
+      "katman": "Canlı Depremler (Son 90 Gün)",
+      "etiket": "[CANLI API]",
+      "kurum": "T.C. AFAD Deprem Dairesi (APIV2)",
+      "url": "https://deprem.afad.gov.tr/apiv2/event/filter",
+      "kapsam": "Kocaeli ve Doğu Marmara sismik katalog (5 dk önbellek)"
+    },
+    {
+      "katman": "Anlık Hava Durumu, Rüzgar Yönü ve 14 Günlük Yağış",
+      "etiket": "[CANLI API]",
+      "kurum": "Open-Meteo Meteoroloji API",
+      "url": "https://api.open-meteo.com/v1/forecast",
+      "kapsam": "12 ilçe sıcaklık, rüzgar, 14 günlük yağış toplamı"
+    }
+  ]
+}
